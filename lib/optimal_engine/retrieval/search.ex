@@ -780,6 +780,11 @@ defmodule OptimalEngine.Retrieval.Search do
         %{expanded_query: query, key_entities: [], node_hints: []}
       end
 
+    # The graph boost's entities, read once: the full text stage and the final
+    # list below are boosted by the same ones.
+    graph = {query, graph_entities(query, opts)}
+    opts = Keyword.put(opts, :graph_entities, graph)
+
     # Step 2: Run FTS5 search (existing pipeline) — get more results for merging
     fts_opts = Keyword.put(opts, :limit, limit * 3)
 
@@ -1220,12 +1225,23 @@ defmodule OptimalEngine.Retrieval.Search do
   # graph of the workspace searched. Its edges are read in the workspace's own
   # tenant: `:tenant_id` here defaults to "default" for memories, which is not
   # the tenant of every workspace.
+  #
+  # A search reads the graph once per query: the hybrid path boosts its full
+  # text stage and its final list by the same entities, which it reads first
+  # and passes down as `:graph_entities` (`{query, entities}`).
   defp try_graph_boost(results, query, opts) do
-    BridgeKnowledge.graph_boost(results, query, Keyword.take(opts, [:workspace_id]))
+    BridgeKnowledge.boost_with(results, graph_entities(query, opts))
   rescue
     _ -> results
   catch
     :exit, _ -> results
+  end
+
+  defp graph_entities(query, opts) do
+    case Keyword.get(opts, :graph_entities) do
+      {^query, entities} -> entities
+      _ -> BridgeKnowledge.connected_entities(query, Keyword.take(opts, [:workspace_id]))
+    end
   end
 
   # Record search event in episodic memory + SICA
