@@ -1440,9 +1440,50 @@ defmodule OptimalEngine.API.Router do
     json(conn, %{stores: stores, count: length(stores)})
   end
 
+  # The storage audit (OptimalEngine.StorageAudit.Jobs). This route answers as
+  # it always has, 200 or 503 with the audit, when the audit finishes within
+  # `wait` seconds (default 60, at most 120); a store too large for that gets
+  # 202 with the job, its status URL in `Location`. `wait=0` answers at once.
   get "/api/stores/audit" do
-    audit = OptimalEngine.StorageAudit.run()
-    conn |> put_status(if(audit.ok, do: 200, else: 503)) |> json(audit)
+    wait_s = conn |> query_param("wait", "60") |> parse_int(60) |> max(0) |> min(120)
+    {:ok, job, _state} = OptimalEngine.StorageAudit.Jobs.start()
+
+    case OptimalEngine.StorageAudit.Jobs.await(job.job_id, wait_s * 1_000) do
+      {:ok, %{status: "completed", result: audit}} ->
+        conn |> put_status(if(audit.ok, do: 200, else: 503)) |> json(audit)
+
+      {:ok, job} ->
+        audit_job_resp(conn, job, if(job.status == "failed", do: 500, else: 202))
+
+      {:error, :not_found} ->
+        conn |> put_status(404) |> json(%{error: "job_not_found"})
+    end
+  end
+
+  # Starts the storage audit as a job, or returns the one running. 202 with
+  # the job; `Location` is its status URL.
+  post "/api/stores/audit/jobs" do
+    {:ok, job, state} = OptimalEngine.StorageAudit.Jobs.start()
+
+    conn
+    |> audit_job_resp(
+      Map.put(job, :state, if(state == :started, do: "queued", else: "already_running")),
+      202
+    )
+  end
+
+  get "/api/stores/audit/jobs/:id" do
+    case OptimalEngine.StorageAudit.Jobs.get(id) do
+      {:ok, job} -> json(conn, job)
+      {:error, :not_found} -> conn |> put_status(404) |> json(%{error: "job_not_found"})
+    end
+  end
+
+  defp audit_job_resp(conn, job, status) do
+    conn
+    |> put_resp_header("location", job.status_url)
+    |> put_status(status)
+    |> json(job)
   end
 
   # Size profile, usage against its limits, and use-case presets (SetupAPI).
