@@ -4,12 +4,15 @@ defmodule OptimalEngine.Retrieval.Search do
 
   ## Scoring formula
 
-      final_score = bm25_score * temporal_factor * sn_ratio_boost
+      final_score = bm25_score * temporal_factor * sn_ratio_boost * genre_weight
 
   Where:
   - `bm25_score`       — native SQLite FTS5 BM25 rank (negated, lower is better in SQLite)
   - `temporal_factor`  — exponential decay based on age and genre half-life
   - `sn_ratio_boost`   — linear boost from signal quality (0.0–1.0)
+  - `genre_weight`     - the genre's weight (`OptimalEngine.Routing.genre_weight_for/2`):
+    a bulk activity log (genre `log`) weighs a third, every other genre 1.0
+    unless `genre_weights` in config.yaml says otherwise
 
   Each result carries a `score` field on the Context struct.
 
@@ -1164,10 +1167,17 @@ defmodule OptimalEngine.Retrieval.Search do
     sn = ctx.sn_ratio || 0.5
     bm25 = bm25_rank || 1.0
 
-    final_score = bm25 * temporal * (0.5 + sn * 0.5)
+    final_score = bm25 * temporal * (0.5 + sn * 0.5) * genre_weight(ctx, topology)
 
     Ranking.put_score(ctx, final_score, 4)
   end
+
+  # A connector's daily log of messages, contacts and runs matches a content
+  # question by the names, counts and links it repeats, and outranked the
+  # meetings and documents that answer it; its genre's weight
+  # (`Routing.genre_weight_for/2`) is applied before the cut, so the contexts
+  # it would have crowded out are considered.
+  defp genre_weight(ctx, topology), do: Routing.genre_weight_for(topology, extract_genre(ctx))
 
   @doc false
   def temporal_factor(ctx_or_signal, now, topology) do

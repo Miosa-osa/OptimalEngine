@@ -6701,7 +6701,7 @@ defmodule OptimalEngine.API.Router do
         id: Map.get(ctx, :id),
         title: Map.get(ctx, :title),
         node: Map.get(ctx, :node),
-        genre: Map.get(ctx, :genre),
+        genre: search_genre(ctx),
         uri: Map.get(ctx, :uri),
         content: content,
         content_truncated: cut?,
@@ -6718,6 +6718,11 @@ defmodule OptimalEngine.API.Router do
   end
 
   defp format_search_results(_, _workspace, _full_content?), do: []
+
+  # A signal's genre is on its signal (OptimalEngine.Context); a hit shows it,
+  # so a client can tell a connector's log from a meeting or a document.
+  defp search_genre(%{signal: %{genre: genre}}) when is_binary(genre), do: genre
+  defp search_genre(ctx), do: Map.get(ctx, :genre)
 
   # `content=snippet`: a hit carries the start of its text, not the text; the
   # whole of it is one `GET /api/read?tier=full` away. `byte_slice` keeps the

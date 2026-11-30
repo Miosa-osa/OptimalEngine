@@ -74,6 +74,15 @@ It does not sort.
 A search for one context type (`type=signal`, `type=resource`, ...) returns the boosted list in the order it had before the boost, so its scores are not necessarily descending.
 The default search (no `type`, or `type=memory`) then merges the contexts with the durable memories and orders the merged list by the boosted scores, so there a boost can move a context up within the window the cut kept.
 
+### Genre weight
+
+A context's full-text score is multiplied by its genre's weight before the cut.
+A bulk activity log (genre `log`, such as a connector's daily digest of messages, contacts and runs) weighs a third; every other genre weighs 1.0.
+A log repeats the account's name, its contacts and its links in every entry it lists, so without the weight it outranked the meetings and documents that answer a content question.
+It needs three times their text match to rank above them, and a log that is the only match still ranks.
+`genre_weights` in the topology's `config.yaml` sets any genre's weight, a number from 0 to 10, over the default; the topology is read at boot.
+A search hit names its context's `genre`.
+
 ### Time
 
 Freshness decay measures age against one instant per request.
