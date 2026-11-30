@@ -107,9 +107,17 @@ mix optimal.search "renewal" --workspace sales --as-of 2026-10-20T12:00:00Z --mo
 Without a pin, two Engines differ whenever only one of them has a healthy embedder at that moment.
 A search for `type=memory` ignores `mode`: durable memories take their own path, so `mode=hybrid` there never needs the embedder and never answers 503.
 
+### Concurrency
+
+A search runs in the process that asked for it, so searches run side by side.
+A search held up by a slow embedder or a large workspace holds up no other search.
+The search process keeps what every search shares: the routing topology, read once at boot, and the embedder's health, which it caches for its health window and re-probes after.
+A query embedding that fails because the embedder is unavailable is reported to it, so the searches after it skip the vector hop for the window.
+The Store still answers one statement at a time on SQLite, so searches overlap their own work, not their database reads.
+
 ### Failures
 
-A request that raises fails that request, not the search process every tenant shares.
+A request that raises fails that request, never another search or the search process.
 The caller gets an opaque `ref`, never the exception text: `GET /api/search` and `GET /api/grep` answer 500 `{"error": "search failed", "ref": "..."}`, `POST /api/rag` and `GET /api/recall/*` answer 502 with the same body, and `GET /api/rag/stream` sends an `error` event with the same two fields.
 The log has the exception and its stack trace under that `ref`, with the workspace and the length of the query, and the telemetry counter `optimal_engine.search.failed` counts it.
 In Elixir the answer is `{:error, {:search_failed, ref}}`, and `RAG.ask/2`, `ContextAssembler.assemble/2`, `l1/2` and `fused_search/2` pass it on instead of returning an empty result.

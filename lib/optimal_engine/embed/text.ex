@@ -482,6 +482,23 @@ defmodule OptimalEngine.Embed.Text do
     end
   end
 
+  @doc false
+  # A failure another process met embedding text, noted in this process's
+  # health window as if it had met it itself: an unavailable endpoint reads
+  # unhealthy here until the window ends. The search process takes the failures
+  # of the query embeddings searches make in their own processes
+  # (`OptimalEngine.Retrieval.Search`). Without an endpoint (Ollama at
+  # `OLLAMA_HOST`) nothing is noted, as an Ollama failure notes nothing.
+  @spec note_failure(term()) :: :ok
+  def note_failure(reason) do
+    case endpoint() do
+      nil -> :ok
+      endpoint -> note_health(endpoint, {:error, reason})
+    end
+
+    :ok
+  end
+
   defp health_key(endpoint), do: {:oe_text_embed_health, endpoint.url}
 
   defp cached_probe(endpoint) do

@@ -129,11 +129,7 @@ defmodule OptimalEngine.Insight.Rethink do
   end
 
   defp search_related(topic, ws) do
-    case GenServer.call(
-           OptimalEngine.Retrieval.Search,
-           {:search, topic, [limit: 10, workspace_id: ws]},
-           15_000
-         ) do
+    case OptimalEngine.Retrieval.Search.search(topic, limit: 10, workspace_id: ws) do
       {:ok, results} -> results
       _ -> []
     end
