@@ -40,7 +40,7 @@ defmodule OptimalEngine.Connectors.Rows do
   alias OptimalEngine.{CorpusOrganizer, Scope, Store, Workspace}
   alias OptimalEngine.Tenancy.Tenant
 
-  @id ~r/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/
+  @id ~r/\A[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}\z/
   @secret_key ~r/(secret|password|passwd|token|api_?key|private_?key|bearer|\Apat\z)/i
   # Credentials sealed into the row, or the marker that they are in OpenBao.
   @sealed ~w(credentials credentials_ciphertext credentials_store)
