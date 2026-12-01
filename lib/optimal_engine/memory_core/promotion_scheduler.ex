@@ -235,9 +235,11 @@ defmodule OptimalEngine.MemoryCore.PromotionScheduler do
     state = cancel_timer(state)
 
     {_reply, state} =
-      state
-      |> run_opts()
-      |> run_and_store(state)
+      OptimalEngine.Background.guard("MemoryCore.Promotion", {:skipped, state}, fn ->
+        state
+        |> run_opts()
+        |> run_and_store(state)
+      end)
 
     timer_ref = Process.send_after(self(), :tick, state.interval_ms)
     {:noreply, %{state | timer_ref: timer_ref}}

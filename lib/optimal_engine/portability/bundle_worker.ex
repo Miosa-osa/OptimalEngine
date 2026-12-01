@@ -69,6 +69,8 @@ defmodule OptimalEngine.Portability.BundleWorker do
             BundleJobs.drain()
           rescue
             error -> {:error, Exception.message(error)}
+          catch
+            :exit, reason -> {:error, "a call did not answer: #{inspect(reason, limit: 5)}"}
           end
 
         send(worker, {:drained, result})

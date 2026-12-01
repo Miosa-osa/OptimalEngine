@@ -316,6 +316,29 @@ defmodule OptimalEngine.API.WorkspaceAuthPlug do
     "*" in scope or "default" in scope
   end
 
+  # POST routes that read rather than write workspace data, matching
+  # OptimalEngine.API.PermissionPlug's read classification.
+  @read_post_paths [
+    ["api", "rag"],
+    ["api", "assemble"],
+    ["api", "reconstruct"],
+    ["api", "render", "context"],
+    ["api", "storage", "plan"],
+    ["api", "routing", "classify"],
+    ["api", "authority", "decide"],
+    ["api", "analytics", "engine", "query"]
+  ]
+
+  @doc """
+  Whether HTTP writes must target a registered workspace (`workspaces` table).
+  Defaults to `true` (fail-closed) when unconfigured.
+  """
+  @spec require_registered_on_write?() :: boolean()
+  def require_registered_on_write? do
+    Application.get_env(:optimal_engine, :workspaces, [])
+    |> Keyword.get(:require_registered_on_write, true)
+  end
+
   # ---------------------------------------------------------------------------
   # Authorization
   # ---------------------------------------------------------------------------
@@ -324,6 +347,7 @@ defmodule OptimalEngine.API.WorkspaceAuthPlug do
     tenant_id = conn.assigns[:current_tenant] || "default"
     api_key = conn.assigns[:current_api_key]
     conn = assign(conn, :workspace_id, primary)
+    enforce_registered? = require_registered_on_write?() and workspace_write_request?(conn)
 
     Enum.reduce_while(workspace_ids, conn, fn workspace_id, conn ->
       role =
@@ -333,12 +357,21 @@ defmodule OptimalEngine.API.WorkspaceAuthPlug do
           true -> :id
         end
 
-      case authorize(workspace_id, tenant_id, api_key, role) do
+      require_registered? = enforce_registered? and not registration_exempt_role?(conn, role)
+
+      case authorize(workspace_id, tenant_id, api_key, role, require_registered?) do
         :ok ->
           {:cont, conn}
 
         {:error, :foreign_tenant} ->
           {:halt, halt_json(conn, 404, "workspace not found")}
+
+        {:error, {:workspace_not_registered, missing_id}} ->
+          {:halt,
+           halt_json(conn, 404, %{
+             error: "workspace_not_registered",
+             workspace_id: missing_id
+           })}
 
         {:error, :scope_denied} ->
           {:halt, halt_json(conn, 403, "workspace_scope_denied")}
@@ -357,14 +390,57 @@ defmodule OptimalEngine.API.WorkspaceAuthPlug do
     end)
   end
 
+  defp workspace_write_request?(%{method: method}) when method in ["GET", "HEAD", "OPTIONS"],
+    do: false
+
+  defp workspace_write_request?(%{method: "POST", path_info: path_info}) do
+    not read_post_path?(path_info) and not bootstrap_or_import_path?(path_info)
+  end
+
+  defp workspace_write_request?(%{path_info: path_info}) do
+    not bootstrap_or_import_path?(path_info)
+  end
+
+  defp read_post_path?(path_info) when path_info in @read_post_paths, do: true
+  defp read_post_path?(["api", "data", "collections", _name, "query"]), do: true
+  defp read_post_path?(["api", "memory-core", "active-pools", _id, "retrieve"]), do: true
+  defp read_post_path?(["api", "memory-core", "retrieve"]), do: true
+  defp read_post_path?(_path_info), do: false
+
+  defp bootstrap_or_import_path?(["api", "workspaces"]), do: true
+  defp bootstrap_or_import_path?(["api", "init" | _]), do: true
+  defp bootstrap_or_import_path?(["api", "bundles" | _]), do: true
+  defp bootstrap_or_import_path?(["api", "backup" | _]), do: true
+  defp bootstrap_or_import_path?(["api", "tenants" | _]), do: true
+  defp bootstrap_or_import_path?(["api", "auth" | _]), do: true
+  defp bootstrap_or_import_path?(_path_info), do: false
+
+  # Repair moves rows OUT of an unregistered source workspace; rename moves a
+  # registered workspace INTO a new target workspace id that does not yet exist.
+  defp registration_exempt_role?(_conn, :repair_source), do: true
+
+  defp registration_exempt_role?(
+         %{path_info: ["api", "data-steward", "workspaces", "rename"]},
+         :target
+       ),
+       do: true
+
+  defp registration_exempt_role?(_conn, _role), do: false
+
   # Tenant ownership first: a foreign tenant's workspace is always 404 —
   # indistinguishable from a workspace that does not exist — regardless of the
   # key's workspace_scope. Scope mismatches inside the caller's own tenant
-  # are 403.
-  defp authorize(workspace_id, tenant_id, api_key, role) do
+  # are 403. Registration on writes is checked after key scope so a scoped key
+  # cannot probe which workspace ids are registered outside its scope.
+  defp authorize(workspace_id, tenant_id, api_key, role, require_registered?) do
     with :ok <- check_engine_scope(workspace_id),
-         :ok <- check_tenant_ownership(workspace_id, tenant_id, role) do
-      check_key_scope(workspace_id, api_key)
+         {:ok, registered?} <- check_tenant_ownership(workspace_id, tenant_id, role),
+         :ok <- check_key_scope(workspace_id, api_key) do
+      if require_registered? and not registered? do
+        {:error, {:workspace_not_registered, workspace_id}}
+      else
+        :ok
+      end
     else
       # The id is named only to a caller whose key may use that workspace.
       {:error, {:not_a_workspace_id, id}} = renamed ->
@@ -384,27 +460,31 @@ defmodule OptimalEngine.API.WorkspaceAuthPlug do
   defp check_tenant_ownership(workspace_id, tenant_id, role) do
     case Workspace.get(workspace_id) do
       {:ok, workspace} ->
-        if workspace.tenant_id == tenant_id, do: :ok, else: {:error, :foreign_tenant}
+        if workspace.tenant_id == tenant_id, do: {:ok, true}, else: {:error, :foreign_tenant}
 
       {:error, :not_found} ->
         # Unregistered id. The "<tenant>:<slug>" id convention
         # (Workspace.derive_id) still names an owner — fail closed on a
-        # foreign prefix. Bare unregistered ids pass for single-tenant
-        # compatibility (handlers still workspace-filter every row), but not
-        # one whose directory is not its own (`own_directory/2`).
-        case String.split(workspace_id, ":", parts: 2) do
-          [prefix, _slug] when prefix != tenant_id ->
-            {:error, :foreign_tenant}
+        # foreign prefix. Bare unregistered ids pass the tenant check for
+        # compatibility on reads (and writes only when registration enforcement
+        # is explicitly disabled), but never one whose directory is not its own
+        # (`own_directory/2`).
+        unregistered_result =
+          case String.split(workspace_id, ":", parts: 2) do
+            [prefix, _slug] when prefix != tenant_id ->
+              {:error, :foreign_tenant}
 
-          [_prefix, _slug] when role == :target ->
-            own_directory(workspace_id, role)
+            [_prefix, _slug] when role == :target ->
+              own_directory(workspace_id, role)
 
-          [_prefix, slug] ->
-            with :ok <- own_directory(workspace_id, role), do: renamed(slug, tenant_id)
+            [_prefix, slug] ->
+              with :ok <- own_directory(workspace_id, role), do: renamed(slug, tenant_id)
 
-          _ ->
-            own_directory(workspace_id, role)
-        end
+            _ ->
+              own_directory(workspace_id, role)
+          end
+
+        with :ok <- unregistered_result, do: {:ok, false}
 
       {:error, :busy} ->
         {:error, :busy}

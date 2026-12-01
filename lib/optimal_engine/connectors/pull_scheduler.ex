@@ -580,6 +580,15 @@ defmodule OptimalEngine.Connectors.PullScheduler do
     error ->
       Logger.warning("[Connectors.PullScheduler] tick failed: #{Exception.message(error)}")
       state
+  catch
+    # A busy store answers a call with an exit (the call timed out), not an exception. Crashing here restarts the
+    # scheduler, and enough restarts stop the whole application; the next tick tries again instead.
+    :exit, reason ->
+      Logger.warning(
+        "[Connectors.PullScheduler] tick skipped, the store did not answer: #{inspect(reason, limit: 5)}"
+      )
+
+      state
   end
 
   # A provisioning failure repeats every tick until someone fixes it, so it
