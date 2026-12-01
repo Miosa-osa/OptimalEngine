@@ -340,14 +340,44 @@ defmodule OptimalEngine.Store.Postgres do
   defp write_entities(txn, %Context{id: id, entities: entities, tenant_id: tenant_id} = context)
        when is_list(entities) do
     workspace_id = context.workspace_id || "default"
+    clean = OptimalEngine.Pipeline.EntityFilter.filter(entities)
 
-    for entity <- OptimalEngine.Pipeline.EntityFilter.filter(entities) do
-      type = OptimalEngine.Pipeline.EntityFilter.infer_type(entity)
-      txn_native(txn, @insert_entity, [id, entity, type, workspace_id, tenant_id])
+    if clean == [] do
+      []
+    else
+      known_types = lookup_known_entity_types(txn, tenant_id)
+
+      for entity <- clean do
+        type = OptimalEngine.Pipeline.EntityFilter.infer_type(entity, known_types)
+        txn_native(txn, @insert_entity, [id, entity, type, workspace_id, tenant_id])
+      end
     end
   end
 
   defp write_entities(_txn, _context), do: []
+
+  defp lookup_known_entity_types(txn, tenant_id) do
+    case txn_native(txn, "SELECT name, slug, kind FROM nodes WHERE tenant_id = $1", [
+           tenant_id || "default"
+         ]) do
+      {:ok, %{rows: rows}} ->
+        Enum.reduce(rows, %{}, fn [name, slug, kind], acc ->
+          acc
+          |> maybe_put_kind(name, kind)
+          |> maybe_put_kind(slug, kind)
+        end)
+
+      _ ->
+        %{}
+    end
+  end
+
+  defp maybe_put_kind(acc, key, kind)
+       when is_binary(key) and key != "" and is_binary(kind) and kind != "" do
+    Map.put(acc, String.downcase(String.trim(key)), kind)
+  end
+
+  defp maybe_put_kind(acc, _key, _kind), do: acc
 
   @doc "Reads one context by id."
   @spec get_context(String.t()) :: {:ok, Context.t()} | {:error, :not_found}

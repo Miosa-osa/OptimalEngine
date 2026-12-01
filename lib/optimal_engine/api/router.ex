@@ -6091,6 +6091,7 @@ defmodule OptimalEngine.API.Router do
       WHERE tenant_id = ?1 AND workspace_id = ?2
         AND relation = 'cross_ref'
         AND source_id IN (#{marks})
+      ORDER BY source_id, target_id
       LIMIT 500
       """
 
@@ -6165,6 +6166,7 @@ defmodule OptimalEngine.API.Router do
     SELECT e1.context_id AS source, e2.context_id AS target, e1.name AS entity
     FROM ws_entities e1
     JOIN ws_entities e2 ON e1.name = e2.name AND e1.context_id < e2.context_id
+    ORDER BY e1.context_id, e2.context_id, e1.name
     LIMIT 2000
     """
 
