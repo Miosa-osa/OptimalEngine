@@ -37,6 +37,31 @@ defmodule OptimalEngine.Signal.GenreRegistry do
 
   @default_genre "note"
 
+  # Generic placeholders that older capture paths and connectors stamp onto
+  # signals even though none is a canonical OptimalOS taxonomy genre. When
+  # canonicalized, the text and title are inspected first and fall back to the
+  # canonical default listed here only when no more specific genre matches.
+  @placeholder_fallbacks %{
+    "document" => "note",
+    "observation" => "note",
+    "log" => "note",
+    "file" => "note",
+    "workspace-edit" => "note",
+    "chat" => "message"
+  }
+
+  # Known non-canonical synonyms mapped to their canonical taxonomy genre.
+  @genre_aliases %{
+    "meeting" => "transcript",
+    "memo" => "brief",
+    "post" => "newsletter",
+    "form_submission" => "feedback-form",
+    "slides" => "outline",
+    "table" => "report",
+    "pr" => "pr-description",
+    "issue" => "ticket"
+  }
+
   @registry_path Path.join([:code.priv_dir(:optimal_engine), "genres.exs"])
   @external_resource @registry_path
 
@@ -117,6 +142,104 @@ defmodule OptimalEngine.Signal.GenreRegistry do
   def valid?(genre) when is_atom(genre), do: valid?(Atom.to_string(genre))
   def valid?(genre) when is_binary(genre), do: Map.has_key?(@genre_index, genre)
   def valid?(_), do: false
+
+  @doc "True when `genre` is a legacy placeholder (such as `document`, `observation`, or `log`)."
+  @spec placeholder?(term()) :: boolean()
+  def placeholder?(genre) when is_binary(genre),
+    do: Map.has_key?(@placeholder_fallbacks, genre |> String.trim() |> String.downcase())
+
+  def placeholder?(_), do: false
+
+  @doc "Direct alias map from non-canonical labels to canonical taxonomy genres."
+  @spec aliases() :: %{String.t() => String.t()}
+  def aliases, do: @genre_aliases
+
+  @doc """
+  Resolves a genre to a canonical name in the OptimalOS taxonomy.
+
+  * Valid canonical genres are returned unchanged.
+  * Underscore variants of canonical genres (`decision_log` -> `decision-log`)
+    are normalized to their hyphenated canonical form.
+  * Legacy placeholder genres (`document`, `observation`, `log`, `file`,
+    `workspace-edit`, `chat`) infer a specific canonical genre from `:title`
+    and `:content` when possible, falling back to their canonical default
+    (`note` or `message`).
+  * Known non-canonical aliases (`meeting`, `memo`, `post`, `form_submission`,
+    `slides`, `table`, `pr`, `issue`) map to their canonical taxonomy genre.
+  * Nil or blank genres infer from `:title` and `:content` (defaulting to
+    `"note"`).
+  * Unrecognized custom genres are preserved when `:preserve_custom` is true
+    (default), or inferred when `preserve_custom: false`.
+  """
+  @spec canonicalize(String.t() | nil, keyword()) :: String.t()
+  def canonicalize(genre, opts \\ [])
+
+  def canonicalize(nil, opts), do: infer_from_opts(opts)
+
+  def canonicalize(genre, opts) when is_binary(genre) do
+    trimmed = String.trim(genre)
+
+    if trimmed == "" do
+      infer_from_opts(opts)
+    else
+      canonicalize_present(trimmed, opts)
+    end
+  end
+
+  def canonicalize(_genre, opts), do: infer_from_opts(opts)
+
+  defp canonicalize_present(trimmed, opts) do
+    down = String.downcase(trimmed)
+    hyphenated = String.replace(down, "_", "-")
+
+    cond do
+      valid?(trimmed) ->
+        trimmed
+
+      valid?(down) ->
+        down
+
+      valid?(hyphenated) ->
+        hyphenated
+
+      Map.has_key?(@placeholder_fallbacks, down) ->
+        case infer_from_opts(opts) do
+          @default_genre -> Map.fetch!(@placeholder_fallbacks, down)
+          inferred -> inferred
+        end
+
+      Map.has_key?(@genre_aliases, down) ->
+        canonicalize_alias(down, opts)
+
+      Keyword.get(opts, :preserve_custom, true) ->
+        trimmed
+
+      true ->
+        infer_from_opts(opts)
+    end
+  end
+
+  defp canonicalize_alias("memo", opts) do
+    case infer_from_opts(opts) do
+      "deal-memo" -> "deal-memo"
+      _ -> Map.fetch!(@genre_aliases, "memo")
+    end
+  end
+
+  defp canonicalize_alias("meeting", opts) do
+    case infer_from_opts(opts) do
+      "standup" -> "standup"
+      _ -> Map.fetch!(@genre_aliases, "meeting")
+    end
+  end
+
+  defp canonicalize_alias(down, _opts), do: Map.fetch!(@genre_aliases, down)
+
+  defp infer_from_opts(opts) do
+    content = Keyword.get(opts, :content) || Keyword.get(opts, :text) || ""
+    title = Keyword.get(opts, :title)
+    OptimalEngine.Signal.GenreDetector.detect_with_title(content, title)
+  end
 
   @doc "Returns the taxonomy category for a genre, or nil."
   @spec category(String.t() | atom()) :: String.t() | nil

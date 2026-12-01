@@ -518,7 +518,7 @@ defmodule OptimalEngine.WorkspaceExport do
       tenant_id: export.tenant_id,
       node: Map.get(attrs, :node) || Map.get(attrs, :node_slug) || "inbox",
       title: Map.get(attrs, :title, "Workspace edit"),
-      genre: Map.get(attrs, :genre, "workspace-edit"),
+      genre: Map.get(attrs, :genre),
       type: :signal,
       actor_id: Map.get(attrs, :actor_id),
       source_type: "workspace_edit",

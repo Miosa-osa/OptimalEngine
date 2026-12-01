@@ -113,9 +113,11 @@ defmodule OptimalEngine.Authority do
 
   @doc """
   A starting pack by data class: members and agents may read and search
-  public and internal data, members may write it; confidential exports,
-  shares and erasure need approval; agents never touch restricted data;
-  restricted data never leaves by export or share.
+  public and internal data; workspace members and scoped workspace keys may
+  read, search, write, and sync public, internal, and confidential data
+  within their workspace scope; confidential and internal exports, shares,
+  and erasure need approval; agents never touch restricted data; restricted
+  data never leaves by export or share.
   """
   @spec default_pack() :: map()
   def default_pack do
@@ -133,7 +135,7 @@ defmodule OptimalEngine.Authority do
         %{
           "id" => "members-write-open-data",
           "effect" => "allow",
-          "subjects" => ["user:**", "local:**"],
+          "subjects" => ["user:**", "api_key:**", "local:**"],
           "actions" => ["write", "sync"],
           "data_classes" => ["public", "internal"],
           "max_ttl_seconds" => 3_600
@@ -149,8 +151,16 @@ defmodule OptimalEngine.Authority do
         %{
           "id" => "confidential-read-members",
           "effect" => "allow",
-          "subjects" => ["user:**", "local:**"],
+          "subjects" => ["user:**", "api_key:**", "local:**"],
           "actions" => ["read", "search"],
+          "data_classes" => ["confidential"],
+          "max_ttl_seconds" => 900
+        },
+        %{
+          "id" => "confidential-write-members",
+          "effect" => "allow",
+          "subjects" => ["user:**", "api_key:**", "local:**"],
+          "actions" => ["write", "sync"],
           "data_classes" => ["confidential"],
           "max_ttl_seconds" => 900
         },
