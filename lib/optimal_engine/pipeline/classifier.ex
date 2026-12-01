@@ -36,6 +36,7 @@ defmodule OptimalEngine.Pipeline.Classifier do
   alias OptimalEngine.Signal.TimeLimit
   alias OptimalEngine.Pipeline.Classifier.Classification
   alias OptimalEngine.Pipeline.Decomposer.{Chunk, ChunkTree}
+  alias OptimalEngine.Pipeline.EntityFilter
 
   @type_patterns [
     {:decide, ~r/decided:|we decided|decision:|approved:|rejected:/i},
@@ -652,12 +653,13 @@ defmodule OptimalEngine.Pipeline.Classifier do
     end
   end
 
-  @doc "The names in `known_entities` (longer than two characters) that `body` mentions as words."
+  @doc "The valid non-stop-word names in `known_entities` that `body` mentions as words."
   @spec extract_entities(String.t(), [String.t()]) :: [String.t()]
   def extract_entities(body, known_entities) when is_list(known_entities) do
     known_entities
+    |> EntityFilter.filter()
     |> Enum.filter(fn name ->
-      String.length(name) > 2 && Regex.match?(~r/\b#{Regex.escape(name)}\b/i, body)
+      Regex.match?(~r/\b#{Regex.escape(name)}\b/i, body)
     end)
     |> Enum.uniq()
   end

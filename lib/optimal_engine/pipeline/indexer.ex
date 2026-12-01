@@ -675,7 +675,6 @@ defmodule OptimalEngine.Pipeline.Indexer do
       first = name |> String.split(" ") |> List.first()
       [name, first]
     end)
-    |> Enum.uniq()
-    |> Enum.reject(&(String.length(&1) < 3))
+    |> OptimalEngine.Pipeline.EntityFilter.filter()
   end
 end
