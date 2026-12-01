@@ -160,7 +160,9 @@ defmodule OptimalEngine.API.ReadShapeTest do
           ["shape-node-#{ctx.suffix}", ctx.ws]
         )
 
-      on_exit(fn -> Store.raw_query("DELETE FROM nodes WHERE id = ?1", ["shape-node-#{ctx.suffix}"]) end)
+      on_exit(fn ->
+        Store.raw_query("DELETE FROM nodes WHERE id = ?1", ["shape-node-#{ctx.suffix}"])
+      end)
 
       nodes = body(get("/api/graph?workspace=#{ctx.ws}&limit=1"))["nodes"]
       by_name = Map.new(nodes, &{&1["node"], &1})

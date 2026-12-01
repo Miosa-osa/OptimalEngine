@@ -1451,6 +1451,7 @@ defmodule OptimalEngine.API.Router do
       |> OptimalEngine.API.IntParam.parse(60, partial: true)
       |> max(0)
       |> min(120)
+
     {:ok, job, _state} = OptimalEngine.StorageAudit.Jobs.start()
 
     case OptimalEngine.StorageAudit.Jobs.await(job.job_id, wait_s * 1_000) do
@@ -2366,14 +2367,22 @@ defmodule OptimalEngine.API.Router do
         organization_id = Map.get(body, "organization", OptimalEngine.Organization.default_id())
         description = Map.get(body, "description")
 
-        case OptimalEngine.WorkspaceTopology.create_workspace(%{
-               slug: slug,
-               name: name,
-               description: description,
-               tenant_id: tenant_id,
-               organization_id: organization_id,
-               external_id: Map.get(body, "external_id")
-             }) do
+        create_attrs =
+          %{
+            slug: slug,
+            name: name,
+            description: description,
+            tenant_id: tenant_id,
+            organization_id: organization_id,
+            external_id: Map.get(body, "external_id")
+          }
+          |> then(fn acc ->
+            if Map.has_key?(body, "data_class") and not is_nil(body["data_class"]),
+              do: Map.put(acc, :data_class, body["data_class"]),
+              else: acc
+          end)
+
+        case OptimalEngine.WorkspaceTopology.create_workspace(create_attrs) do
           {:ok, ws} ->
             conn
             |> put_resp_content_type("application/json")
@@ -2381,6 +2390,16 @@ defmodule OptimalEngine.API.Router do
 
           {:error, reason} when reason in [:invalid_slug, :invalid_workspace_id] ->
             send_resp(conn, 400, Jason.encode!(%{error: Atom.to_string(reason)}))
+
+          {:error, :invalid_data_class} ->
+            send_resp(
+              conn,
+              400,
+              Jason.encode!(%{
+                error: "invalid_data_class",
+                allowed: OptimalEngine.Workspace.data_classes()
+              })
+            )
 
           {:error, reason} when reason in [:slug_taken, :slug_reserved, :external_id_taken] ->
             send_resp(conn, 409, Jason.encode!(%{error: Atom.to_string(reason)}))
@@ -2424,6 +2443,11 @@ defmodule OptimalEngine.API.Router do
       |> maybe_put(:description, Map.get(body, "description"))
       |> maybe_put(:slug, Map.get(body, "slug"))
       |> maybe_put(:external_id, Map.get(body, "external_id"))
+      |> then(fn acc ->
+        if Map.has_key?(body, "data_class"),
+          do: Map.put(acc, :data_class, Map.get(body, "data_class")),
+          else: acc
+      end)
 
     result =
       with {:ok, workspace} <-
@@ -2447,11 +2471,52 @@ defmodule OptimalEngine.API.Router do
       {:error, :not_found} ->
         send_resp(conn, 404, Jason.encode!(%{error: "workspace not found"}))
 
+      {:error, :invalid_data_class} ->
+        send_resp(
+          conn,
+          400,
+          Jason.encode!(%{
+            error: "invalid_data_class",
+            allowed: OptimalEngine.Workspace.data_classes()
+          })
+        )
+
       {:error, reason} when reason in [:invalid_slug, :invalid_external_id] ->
         send_resp(conn, 400, Jason.encode!(%{error: Atom.to_string(reason)}))
 
       {:error, reason} when reason in @workspace_conflicts ->
         send_resp(conn, 409, Jason.encode!(%{error: Atom.to_string(reason)}))
+
+      {:error, reason} ->
+        send_resp(conn, 500, Jason.encode!(%{error: inspect(reason)}))
+    end
+  end
+
+  # PUT /api/workspaces/:id/data-class — set a workspace's data class
+  # (public, internal, confidential, or restricted).
+  put "/api/workspaces/:id/data-class" do
+    body = conn.body_params || %{}
+    workspace_id = URI.decode(id)
+
+    case OptimalEngine.Workspace.set_data_class(workspace_id, Map.get(body, "data_class"),
+           actor: Actor.of(conn, body),
+           authority: grants(conn)
+         ) do
+      {:ok, ws} ->
+        json(conn, workspace_to_map(ws))
+
+      {:error, :not_found} ->
+        send_resp(conn, 404, Jason.encode!(%{error: "workspace not found"}))
+
+      {:error, :invalid_data_class} ->
+        send_resp(
+          conn,
+          400,
+          Jason.encode!(%{
+            error: "invalid_data_class",
+            allowed: OptimalEngine.Workspace.data_classes()
+          })
+        )
 
       {:error, reason} ->
         send_resp(conn, 500, Jason.encode!(%{error: inspect(reason)}))
@@ -4110,7 +4175,21 @@ defmodule OptimalEngine.API.Router do
           if(body["write_files"] == false, do: Keyword.put(acc, :write_files, false), else: acc)
         end)
 
-      case ingest_occurred_at(body["occurred_at"]) do
+      with {:ok, occurred_at} <- ingest_occurred_at(body["occurred_at"]),
+           {:ok, security_labels} <- ingest_security_labels(body) do
+        intake_opts =
+          intake_opts
+          |> then(fn acc ->
+            if occurred_at, do: Keyword.put(acc, :occurred_at, occurred_at), else: acc
+          end)
+          |> then(fn acc ->
+            if security_labels != [],
+              do: Keyword.put(acc, :security_labels, security_labels),
+              else: acc
+          end)
+
+        ingest_and_reply(conn, text, intake_opts)
+      else
         :error ->
           send_resp(
             conn,
@@ -4118,16 +4197,60 @@ defmodule OptimalEngine.API.Router do
             Jason.encode!(%{error: "occurred_at must be an ISO 8601 date or date-time"})
           )
 
-        {:ok, occurred_at} ->
-          intake_opts =
-            if occurred_at,
-              do: Keyword.put(intake_opts, :occurred_at, occurred_at),
-              else: intake_opts
+        {:error, :invalid_data_class} ->
+          send_resp(
+            conn,
+            400,
+            Jason.encode!(%{
+              error: "invalid_data_class",
+              allowed: OptimalEngine.Workspace.data_classes()
+            })
+          )
 
-          ingest_and_reply(conn, text, intake_opts)
+        {:error, :invalid_security_labels} ->
+          send_resp(
+            conn,
+            400,
+            Jason.encode!(%{error: "security_labels must be a list of non-empty strings"})
+          )
       end
     end
   end
+
+  defp ingest_security_labels(body) do
+    with {:ok, data_class} <- ingest_data_class(Map.get(body, "data_class")),
+         {:ok, labels} <- ingest_label_list(Map.get(body, "security_labels")) do
+      combined =
+        case data_class do
+          nil -> labels
+          class -> Enum.uniq([class | labels])
+        end
+
+      {:ok, combined}
+    end
+  end
+
+  defp ingest_data_class(nil), do: {:ok, nil}
+
+  defp ingest_data_class(class) when is_binary(class) do
+    if OptimalEngine.Workspace.valid_data_class?(class),
+      do: {:ok, class},
+      else: {:error, :invalid_data_class}
+  end
+
+  defp ingest_data_class(_other), do: {:error, :invalid_data_class}
+
+  defp ingest_label_list(nil), do: {:ok, []}
+
+  defp ingest_label_list(labels) when is_list(labels) do
+    if Enum.all?(labels, &(is_binary(&1) and String.trim(&1) != "")) do
+      {:ok, labels |> Enum.map(&String.trim/1) |> Enum.uniq()}
+    else
+      {:error, :invalid_security_labels}
+    end
+  end
+
+  defp ingest_label_list(_other), do: {:error, :invalid_security_labels}
 
   # A capture importer knows when the item happened (a message day, a meeting start);
   # the signal is dated then instead of at intake. A bare date means noon UTC, so the
@@ -4163,7 +4286,9 @@ defmodule OptimalEngine.API.Router do
             genre: sig.genre,
             type: sig.type,
             entities: sig.entities,
-            source_package_id: result[:source_package] && result.source_package.id
+            source_package_id: result[:source_package] && result.source_package.id,
+            security_labels:
+              (result[:source_package] && result.source_package.security_labels) || []
           })
         )
 
@@ -4805,6 +4930,7 @@ defmodule OptimalEngine.API.Router do
       status: Atom.to_string(ws.status),
       created_at: ws.created_at,
       archived_at: ws.archived_at,
+      data_class: Map.get(ws.metadata || %{}, "data_class"),
       metadata: ws.metadata
     }
   end

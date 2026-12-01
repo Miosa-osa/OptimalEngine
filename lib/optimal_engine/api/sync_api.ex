@@ -45,18 +45,30 @@ defmodule OptimalEngine.API.SyncAPI do
         error(conn, 409, "sync_not_enabled")
 
       true ->
-        requester = conn |> get_req_header("x-optimal-replica") |> List.first()
-        since = int(q["since"], 0)
+        try do
+          if Sync.Gate.workspace_restricted?(workspace_id) do
+            error(conn, 403, "workspace_restricted")
+          else
+            requester = conn |> get_req_header("x-optimal-replica") |> List.first()
+            since = int(q["since"], 0)
 
-        json(
-          conn,
-          200,
-          Sync.changes(tenant(conn), workspace_id,
-            since: since,
-            limit: int(q["limit"], 500),
-            requester: requester
-          )
-        )
+            json(
+              conn,
+              200,
+              Sync.changes(tenant(conn), workspace_id,
+                since: since,
+                limit: int(q["limit"], 500),
+                requester: requester
+              )
+            )
+          end
+        rescue
+          # The gate could not read the workspace: refused whole, never served.
+          Sync.Gate.StoreError ->
+            conn
+            |> put_resp_header("retry-after", "1")
+            |> error(503, "store_unavailable")
+        end
     end
   end
 

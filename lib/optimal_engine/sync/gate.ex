@@ -210,6 +210,10 @@ defmodule OptimalEngine.Sync.Gate do
     end
   end
 
+  @doc "True when the workspace's own data class is `restricted` (or unknown, which fails closed to `restricted`)."
+  @spec workspace_restricted?(String.t()) :: boolean()
+  def workspace_restricted?(workspace_id), do: workspace_rank(workspace_id) >= @restricted
+
   @doc "True when the workspace's own data class is above the gate."
   @spec workspace_above?(t()) :: boolean()
   def workspace_above?(%__MODULE__{workspace_id: workspace_id, rank: rank}),
