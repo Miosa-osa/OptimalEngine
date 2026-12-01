@@ -41,6 +41,8 @@ defmodule OptimalEngine.API.Router do
   alias OptimalEngine.Insight.Health, as: HealthDiagnostics
   alias OptimalEngine.Graph.Reflector, as: Reflector
   alias OptimalEngine.MemoryCore.ContextPackage
+  alias OptimalEngine.Pipeline.EntityFilter
+  alias OptimalEngine.Pipeline.Intake
   alias OptimalEngine.Profile
   alias OptimalEngine.ReadScope
   alias OptimalEngine.MemoryCore
@@ -111,6 +113,9 @@ defmodule OptimalEngine.API.Router do
   # table with itself, so its cost grows with the limit.
   @max_triangles 100
 
+  # Maximum page size for GET /api/graph when an explicit limit is requested.
+  @graph_max_limit 1_000
+
   # The text a search hit carries when the caller asks for `content=snippet`.
   @snippet_bytes 600
 
@@ -131,10 +136,12 @@ defmodule OptimalEngine.API.Router do
   # Workspace-scoped: ?workspace=<id> (default "default") - never leaks other
   # workspaces' contexts, edges, or entities.
   #
-  #   limit=<n>   contexts in the page (at most 200). Without it the whole
-  #               workspace comes back, as before.
-  #   offset=<n>  contexts skipped, in the order of the full list; alone it
-  #               skips them and returns the rest, with the edges between those
+  #   limit=<n>    contexts in the page (at most 1000). Without it the whole
+  #                workspace comes back, as before.
+  #   offset=<n>   contexts skipped, in the requested sort order; alone it
+  #                skips them and returns the rest, with only the edges between them.
+  #   sort=<dir>   newest first (`desc`, default) or oldest first (`asc`).
+  #   group_by=day returns fast per-day `{date, count}` buckets instead of items.
   #
   # `stats` counts the whole workspace (`context_count`, `edge_count`,
   # `entity_count`); `pagination` says what the response holds. With a `limit`
@@ -144,42 +151,74 @@ defmodule OptimalEngine.API.Router do
   get "/api/graph" do
     workspace = query_param(conn, "workspace", "default")
     tenant = conn.assigns[:current_tenant] || "default"
-    {offset, limit} = optional_page(conn)
-    all_edges = fetch_visual_edges(workspace, tenant)
-    entities = fetch_entity_summary(workspace, tenant)
-    nodes = fetch_node_summary(workspace, tenant)
-    all_contexts = fetch_all_contexts(workspace, tenant)
+    group_by = query_param(conn, "group_by", "")
 
-    {contexts, pagination} = export_page(all_contexts, offset, limit)
-    page_ids = MapSet.new(contexts, & &1.id)
+    case parse_sort_dir(conn) do
+      {:error, message} ->
+        conn |> put_status(400) |> json(%{error: "invalid_parameter", detail: message})
 
-    # An offset alone windows the contexts, so it windows the edges too.
-    windowed? = limit != nil or offset > 0
+      {:ok, sort_dir} ->
+        if group_by == "day" do
+          serve_daily_counts(conn, workspace, tenant, sort_dir, group_by: "day")
+        else
+          {offset, limit} = optional_graph_page(conn)
+          nodes = fetch_node_summary(workspace, tenant)
+          context_count = Enum.reduce(nodes, 0, fn n, acc -> acc + n.context_count end)
+          entities = fetch_entity_summary(workspace, tenant)
+          contexts = fetch_graph_contexts(workspace, tenant, offset, limit, sort_dir)
 
-    edges =
-      if not windowed?,
-        do: all_edges,
-        else:
-          Enum.filter(
-            all_edges,
-            &(MapSet.member?(page_ids, &1.source) and MapSet.member?(page_ids, &1.target))
-          )
+          pagination = Pagination.wrap(contexts, context_count, offset, limit).pagination
 
-    entities_shown = if limit == nil, do: entities, else: Enum.take(entities, limit)
+          # An offset alone windows the contexts, so it windows the edges too.
+          windowed? = limit != nil or offset > 0
 
-    json(conn, %{
-      workspace_id: workspace,
-      contexts: contexts,
-      edges: edges,
-      entities: format_entities(entities_shown),
-      nodes: nodes,
-      stats: %{
-        context_count: length(all_contexts),
-        edge_count: length(all_edges),
-        entity_count: length(entities)
-      },
-      pagination: pagination
-    })
+          {edges, edge_count} =
+            if windowed? do
+              page_edges = fetch_page_visual_edges(contexts, workspace, tenant)
+
+              total_edges =
+                estimate_workspace_edge_count(entities, workspace, tenant, length(page_edges))
+
+              {page_edges, total_edges}
+            else
+              all_edges = fetch_visual_edges(workspace, tenant)
+              {all_edges, length(all_edges)}
+            end
+
+          entities_shown = if limit == nil, do: entities, else: Enum.take(entities, limit)
+
+          json(conn, %{
+            workspace_id: workspace,
+            contexts: contexts,
+            edges: edges,
+            entities: format_entities(entities_shown),
+            nodes: nodes,
+            stats: %{
+              context_count: context_count,
+              edge_count: edge_count,
+              entity_count: length(entities)
+            },
+            pagination: pagination
+          })
+        end
+    end
+  end
+
+  # Fast per-day count buckets for timeline views so callers do not need to
+  # page through thousands of context rows just to plot daily activity.
+  # Supports `?workspace=...`, `?sort=desc|asc`, `?node=...`, `?from=YYYY-MM-DD`,
+  # and `?to=YYYY-MM-DD`.
+  get "/api/graph/daily-counts" do
+    workspace = query_param(conn, "workspace", "default")
+    tenant = conn.assigns[:current_tenant] || "default"
+
+    case parse_sort_dir(conn) do
+      {:error, message} ->
+        conn |> put_status(400) |> json(%{error: "invalid_parameter", detail: message})
+
+      {:ok, sort_dir} ->
+        serve_daily_counts(conn, workspace, tenant, sort_dir)
+    end
   end
 
   # The analyses below read the workspace's graph edges and contexts in the
@@ -4015,7 +4054,12 @@ defmodule OptimalEngine.API.Router do
       intake_opts =
         [tenant_id: conn.assigns[:current_tenant] || "default", actor_id: Actor.of(conn, body)]
         |> then(fn acc -> if(v = body["genre"], do: Keyword.put(acc, :genre, v), else: acc) end)
-        |> then(fn acc -> if(v = body["title"], do: Keyword.put(acc, :title, v), else: acc) end)
+        |> then(fn acc ->
+          case normalize_ingest_title(body["title"]) do
+            nil -> acc
+            title -> Keyword.put(acc, :title, title)
+          end
+        end)
         |> then(fn acc -> if(v = body["node"], do: Keyword.put(acc, :node, v), else: acc) end)
         |> then(fn acc ->
           if(v = body["workspace"], do: Keyword.put(acc, :workspace_id, v), else: acc)
@@ -4072,8 +4116,28 @@ defmodule OptimalEngine.API.Router do
 
   defp ingest_occurred_at(_other), do: :error
 
+  defp normalize_ingest_title(v) when is_binary(v) do
+    trimmed = String.trim(v)
+
+    if trimmed == "" or Intake.placeholder_title?(trimmed) do
+      nil
+    else
+      trimmed
+    end
+  end
+
+  defp normalize_ingest_title(_), do: nil
+
   defp ingest_and_reply(conn, text, intake_opts) do
-    case OptimalEngine.Pipeline.Intake.process(text, intake_opts) do
+    result =
+      try do
+        Intake.process(text, intake_opts)
+      catch
+        :exit, reason ->
+          if timeout_exit?(reason), do: {:error, :store_busy}, else: {:error, :intake_failed}
+      end
+
+    case result do
       {:ok, result} ->
         sig = result.signal
 
@@ -4083,10 +4147,32 @@ defmodule OptimalEngine.API.Router do
           Jason.encode!(%{
             ok: true,
             signal_id: Map.get(result, :context_id) || Map.get(sig, :id),
+            title: sig.title,
             genre: sig.genre,
             type: sig.type,
             entities: sig.entities,
             source_package_id: result[:source_package] && result.source_package.id
+          })
+        )
+
+      {:error, :store_busy} ->
+        conn
+        |> put_resp_header("retry-after", "1")
+        |> send_resp(503, Jason.encode!(%{ok: false, error: "busy", detail: @busy_detail}))
+
+      {:error, {:timeout, _}} ->
+        conn
+        |> put_resp_header("retry-after", "1")
+        |> send_resp(503, Jason.encode!(%{ok: false, error: "busy", detail: @busy_detail}))
+
+      {:error, :payload_too_large} ->
+        send_resp(
+          conn,
+          413,
+          Jason.encode!(%{
+            ok: false,
+            error: "payload_too_large",
+            detail: "document exceeds ingest size limit"
           })
         )
 
@@ -5773,18 +5859,158 @@ defmodule OptimalEngine.API.Router do
   # Helpers: data fetching (raw SQL via Store.raw_query/2)
   # ---------------------------------------------------------------------------
 
-  # Every context in the requested workspace — each becomes a renderable node
-  # in the graph. Always workspace-filtered: no cross-workspace leakage.
-  defp fetch_all_contexts(workspace_id, tenant_id) do
-    case Store.raw_query(
-           """
-           SELECT id, title, node, type, genre, sn_ratio, modified_at, l0_abstract, uri
-           FROM contexts
-           WHERE workspace_id = ?1 AND tenant_id = ?2
-           ORDER BY node, modified_at DESC, uri, id
-           """,
-           [workspace_id, tenant_id]
-         ) do
+  defp parse_sort_dir(conn) do
+    case query_param(conn, "sort", "") |> String.trim() |> String.downcase() do
+      "" -> {:ok, :desc}
+      "desc" -> {:ok, :desc}
+      "asc" -> {:ok, :asc}
+      _other -> {:error, "sort must be asc or desc"}
+    end
+  end
+
+  defp optional_graph_page(conn) do
+    offset =
+      conn
+      |> query_param("offset", "0")
+      |> IntParam.parse(0, partial: true)
+      |> max(0)
+
+    case query_param(conn, "limit", "") do
+      "" ->
+        {offset, nil}
+
+      raw ->
+        limit =
+          raw
+          |> IntParam.parse(50, partial: true)
+          |> max(1)
+          |> min(@graph_max_limit)
+
+        {offset, limit}
+    end
+  end
+
+  defp serve_daily_counts(conn, workspace, tenant, sort_dir, opts \\ []) do
+    node_filter = query_param(conn, "node", "") |> String.trim()
+    from_raw = query_param(conn, "from", "") |> String.trim()
+    to_raw = query_param(conn, "to", "") |> String.trim()
+
+    with {:ok, from_date} <- parse_optional_iso_date(from_raw, "from"),
+         {:ok, to_date} <- parse_optional_iso_date(to_raw, "to") do
+      {days, total} =
+        fetch_daily_counts(workspace, tenant, sort_dir,
+          node: if(node_filter == "", do: nil, else: node_filter),
+          from: from_date,
+          to: to_date
+        )
+
+      payload =
+        %{
+          workspace_id: workspace,
+          days: days,
+          total: total
+        }
+        |> then(fn map ->
+          case Keyword.get(opts, :group_by) do
+            nil -> map
+            gb -> Map.put(map, :group_by, gb)
+          end
+        end)
+
+      json(conn, payload)
+    else
+      {:error, message} ->
+        conn |> put_status(400) |> json(%{error: "invalid_parameter", detail: message})
+    end
+  end
+
+  defp parse_optional_iso_date("", _name), do: {:ok, nil}
+
+  defp parse_optional_iso_date(raw, name) do
+    case Date.from_iso8601(raw) do
+      {:ok, date} -> {:ok, Date.to_iso8601(date)}
+      {:error, _} -> {:error, "#{name} must be an ISO 8601 date (YYYY-MM-DD)"}
+    end
+  end
+
+  defp fetch_daily_counts(workspace_id, tenant_id, sort_dir, opts) do
+    order_dir = if sort_dir == :asc, do: "ASC", else: "DESC"
+
+    {clauses, params} =
+      {[
+         "workspace_id = ?1",
+         "tenant_id = ?2",
+         "modified_at IS NOT NULL",
+         "modified_at != ''"
+       ], [workspace_id, tenant_id]}
+      |> maybe_add_sql_filter(Keyword.get(opts, :node), fn idx -> "node = ?#{idx}" end)
+      |> maybe_add_sql_filter(Keyword.get(opts, :from), fn idx ->
+        "substr(modified_at, 1, 10) >= ?#{idx}"
+      end)
+      |> maybe_add_sql_filter(Keyword.get(opts, :to), fn idx ->
+        "substr(modified_at, 1, 10) <= ?#{idx}"
+      end)
+
+    sql = """
+    SELECT substr(modified_at, 1, 10) AS day, COUNT(*) AS count
+    FROM contexts
+    WHERE #{Enum.join(clauses, " AND ")}
+    GROUP BY day
+    ORDER BY day #{order_dir}
+    """
+
+    case Store.raw_query(sql, params) do
+      {:ok, rows} ->
+        days =
+          Enum.map(rows, fn [day, count] ->
+            %{date: day, count: count}
+          end)
+
+        total = Enum.reduce(days, 0, fn %{count: c}, acc -> acc + c end)
+        {days, total}
+
+      _ ->
+        {[], 0}
+    end
+  end
+
+  defp maybe_add_sql_filter(acc, nil, _clause_fn), do: acc
+
+  defp maybe_add_sql_filter({clauses, params}, value, clause_fn) do
+    idx = length(params) + 1
+    {clauses ++ [clause_fn.(idx)], params ++ [value]}
+  end
+
+  # Context page in the requested workspace, ordered newest-first by default
+  # (or oldest-first when `sort=asc`) and paged in SQL so large workspaces
+  # never load every row into memory.
+  defp fetch_graph_contexts(workspace_id, tenant_id, offset, limit, sort_dir) do
+    order_clause =
+      if sort_dir == :asc,
+        do: "modified_at ASC, id ASC",
+        else: "modified_at DESC, id DESC"
+
+    {limit_sql, params} =
+      cond do
+        limit != nil ->
+          {"LIMIT ?3 OFFSET ?4", [workspace_id, tenant_id, limit, offset]}
+
+        offset > 0 ->
+          {"LIMIT 10000000 OFFSET ?3", [workspace_id, tenant_id, offset]}
+
+        true ->
+          {"", [workspace_id, tenant_id]}
+      end
+
+    sql = """
+    SELECT id, title, node, type, genre, sn_ratio, modified_at, l0_abstract, uri
+    FROM contexts
+    WHERE workspace_id = ?1 AND tenant_id = ?2
+    ORDER BY #{order_clause}
+    #{limit_sql}
+    """
+
+    case Store.raw_query(sql, params) do
       {:ok, rows} ->
         Enum.map(rows, fn [id, title, node, type, genre, sn, mod, abstract, uri] ->
           %{
@@ -5805,6 +6031,108 @@ defmodule OptimalEngine.API.Router do
     end
   end
 
+  # Visual edges restricted to contexts on the current page — avoids O(N²)
+  # full-workspace self-joins on paginated reads.
+  defp fetch_page_visual_edges([], _workspace_id, _tenant_id), do: []
+
+  defp fetch_page_visual_edges(contexts, workspace_id, tenant_id) do
+    entity_edges = fetch_page_shared_entity_edges(contexts)
+    cross_ref_edges = fetch_page_cross_ref_edges(contexts, workspace_id, tenant_id)
+
+    (entity_edges ++ cross_ref_edges)
+    |> deduplicate_edges()
+  end
+
+  defp fetch_page_shared_entity_edges(contexts) do
+    page_ids = Enum.map(contexts, & &1.id)
+
+    rows =
+      page_ids
+      |> Enum.chunk_every(500)
+      |> Enum.flat_map(fn chunk ->
+        marks = Enum.map_join(1..length(chunk), ", ", &"?#{&1}")
+
+        case Store.raw_query(
+               "SELECT context_id, name FROM entities WHERE context_id IN (#{marks})",
+               chunk
+             ) do
+          {:ok, r} -> r
+          _ -> []
+        end
+      end)
+
+    rows
+    |> Enum.filter(fn [_cid, name] -> EntityFilter.valid_entity?(name) end)
+    |> Enum.group_by(fn [_cid, name] -> name end, fn [cid, _name] -> cid end)
+    |> Enum.flat_map(fn {name, cids} ->
+      uniq_ids = cids |> Enum.uniq() |> Enum.sort()
+
+      for {a, i} <- Enum.with_index(uniq_ids),
+          {b, j} <- Enum.with_index(uniq_ids),
+          i < j,
+          do: [a, b, name]
+    end)
+    |> Enum.take(2000)
+    |> build_shared_entity_edges()
+  end
+
+  defp fetch_page_cross_ref_edges(contexts, workspace_id, tenant_id) do
+    page_ids = Enum.map(contexts, & &1.id)
+    node_to_ids = Enum.group_by(contexts, & &1.node, & &1.id)
+
+    page_ids
+    |> Enum.chunk_every(500)
+    |> Enum.flat_map(fn chunk ->
+      marks = Enum.map_join(3..(length(chunk) + 2), ", ", &"?#{&1}")
+
+      sql = """
+      SELECT source_id, target_id
+      FROM graph_edges
+      WHERE tenant_id = ?1 AND workspace_id = ?2
+        AND relation = 'cross_ref'
+        AND source_id IN (#{marks})
+      LIMIT 500
+      """
+
+      case Store.raw_query(sql, [tenant_id, workspace_id | chunk]) do
+        {:ok, rows} ->
+          Enum.flat_map(rows, fn [source, target_node] ->
+            node_to_ids
+            |> Map.get(target_node, [])
+            |> Enum.map(fn target_id ->
+              %{source: source, target: target_id, relation: "cross_ref", weight: 1.0}
+            end)
+          end)
+
+        _ ->
+          []
+      end
+    end)
+  end
+
+  # Cheap workspace-wide edge count for paginated graph responses: combines the
+  # single-pass entity summary pair count (capped at 2000 like the unwindowed
+  # query) with an indexed count of cross_ref edges, without an O(N²) self-join.
+  defp estimate_workspace_edge_count(entities, workspace_id, tenant_id, page_edge_count) do
+    shared_upper =
+      entities
+      |> Enum.reduce(0, fn [_name, _type, count], acc ->
+        if count > 1, do: acc + div(count * (count - 1), 2), else: acc
+      end)
+      |> min(2000)
+
+    cross_ref_count =
+      case Store.raw_query(
+             "SELECT COUNT(*) FROM graph_edges WHERE tenant_id = ?1 AND workspace_id = ?2 AND relation = 'cross_ref'",
+             [tenant_id, workspace_id]
+           ) do
+        {:ok, [[n]]} when is_integer(n) -> min(n, 500)
+        _ -> 0
+      end
+
+    max(page_edge_count, shared_upper + cross_ref_count)
+  end
+
   # Build visual edges between context IDs (not entity/node names).
   #
   # Two strategies:
@@ -5823,43 +6151,51 @@ defmodule OptimalEngine.API.Router do
     |> deduplicate_edges()
   end
 
-  # Both endpoints are resolved through the contexts table (the source of
-  # truth for workspace membership) so legacy entity rows backfilled to
-  # 'default' can never bridge two workspaces.
+  # Both endpoints are resolved through the contexts table FIRST via a workspace-
+  # scoped CTE so SQLite never self-joins entities across unrelated workspaces
+  # and legacy entity rows backfilled to 'default' can never bridge workspaces.
   defp fetch_shared_entity_edges(workspace_id, tenant_id) do
     sql = """
+    WITH ws_entities AS (
+      SELECT e.context_id, e.name
+      FROM contexts c
+      JOIN entities e ON e.context_id = c.id
+      WHERE c.workspace_id = ?1 AND c.tenant_id = ?2
+    )
     SELECT e1.context_id AS source, e2.context_id AS target, e1.name AS entity
-    FROM entities e1
-    JOIN entities e2 ON e1.name = e2.name AND e1.context_id < e2.context_id
-    JOIN contexts c1 ON c1.id = e1.context_id AND c1.workspace_id = ?1 AND c1.tenant_id = ?2
-    JOIN contexts c2 ON c2.id = e2.context_id AND c2.workspace_id = ?1 AND c2.tenant_id = ?2
+    FROM ws_entities e1
+    JOIN ws_entities e2 ON e1.name = e2.name AND e1.context_id < e2.context_id
     LIMIT 2000
     """
 
     case Store.raw_query(sql, [workspace_id, tenant_id]) do
       {:ok, rows} ->
-        # Group by (source, target) pair and count shared entities
         rows
-        |> Enum.group_by(fn [source, target, _entity] -> {source, target} end)
-        |> Enum.map(fn {{source, target}, matches} ->
-          shared_count = length(matches)
-          # Pull distinct entity names for metadata (first 3 for brevity)
-          entity_names = matches |> Enum.map(fn [_, _, e] -> e end) |> Enum.uniq() |> Enum.take(3)
-          weight = min(shared_count / 5.0, 1.0)
-
-          %{
-            source: source,
-            target: target,
-            relation: "shared_entity",
-            weight: Float.round(weight, 2),
-            entities: entity_names,
-            shared_count: shared_count
-          }
-        end)
+        |> Enum.filter(fn [_source, _target, entity] -> EntityFilter.valid_entity?(entity) end)
+        |> build_shared_entity_edges()
 
       _ ->
         []
     end
+  end
+
+  defp build_shared_entity_edges(rows) do
+    rows
+    |> Enum.group_by(fn [source, target, _entity] -> {source, target} end)
+    |> Enum.map(fn {{source, target}, matches} ->
+      shared_count = length(matches)
+      entity_names = matches |> Enum.map(fn [_, _, e] -> e end) |> Enum.uniq() |> Enum.take(3)
+      weight = min(shared_count / 5.0, 1.0)
+
+      %{
+        source: source,
+        target: target,
+        relation: "shared_entity",
+        weight: Float.round(weight, 2),
+        entities: entity_names,
+        shared_count: shared_count
+      }
+    end)
   end
 
   defp fetch_cross_ref_edges(workspace_id, tenant_id) do
@@ -5904,16 +6240,22 @@ defmodule OptimalEngine.API.Router do
     case Store.raw_query(
            """
            SELECT e.name, e.type, COUNT(*) as count
-           FROM entities e
-           JOIN contexts c ON c.id = e.context_id AND c.workspace_id = ?1 AND c.tenant_id = ?2
+           FROM contexts c
+           JOIN entities e ON e.context_id = c.id
+           WHERE c.workspace_id = ?1 AND c.tenant_id = ?2
            GROUP BY e.name, e.type
            ORDER BY count DESC, e.name, e.type
-           LIMIT 200
+           LIMIT 400
            """,
            [workspace_id, tenant_id]
          ) do
-      {:ok, rows} -> rows
-      _ -> []
+      {:ok, rows} ->
+        rows
+        |> Enum.filter(fn [name, _type, _count] -> EntityFilter.valid_entity?(name) end)
+        |> Enum.take(200)
+
+      _ ->
+        []
     end
   end
 
@@ -6073,17 +6415,21 @@ defmodule OptimalEngine.API.Router do
     case Store.raw_query(
            """
            SELECT e.name, e.type, COUNT(DISTINCT e.context_id) AS connections
-           FROM entities e
-           JOIN contexts c ON c.id = e.context_id AND c.workspace_id = ?1 AND c.tenant_id = ?2
-           WHERE e.name IS NOT NULL AND e.name <> ''
+           FROM contexts c
+           JOIN entities e ON e.context_id = c.id
+           WHERE c.workspace_id = ?1 AND c.tenant_id = ?2
+             AND e.name IS NOT NULL AND e.name <> ''
            GROUP BY e.name, e.type
            ORDER BY connections DESC, e.name, e.type
-           LIMIT 300
+           LIMIT 500
            """,
            [workspace_id, tenant_id]
          ) do
       {:ok, rows} ->
-        Enum.map(rows, fn [name, type, connections] ->
+        rows
+        |> Enum.filter(fn [name, _type, _connections] -> EntityFilter.valid_entity?(name) end)
+        |> Enum.take(300)
+        |> Enum.map(fn [name, type, connections] ->
           %{name: name, type: type || "concept", connections: connections}
         end)
 
@@ -6793,8 +7139,12 @@ defmodule OptimalEngine.API.Router do
   # them afterwards, so they are still logged.
   @impl Plug.ErrorHandler
   # A call that timed out waiting on a busy process (the single-writer Store
-  # during a long write or right after boot) is a retryable 503, not a 500.
-  def handle_errors(conn, %{kind: :exit, reason: {:timeout, {GenServer, :call, _}}}) do
+  # during a long write or right after boot, including nested GenServer timeouts)
+  # is a retryable 503, not a 500.
+  def handle_errors(conn, %{kind: :exit, reason: reason})
+      when (is_tuple(reason) and tuple_size(reason) >= 1 and elem(reason, 0) == :timeout) or
+             (is_tuple(reason) and tuple_size(reason) >= 1 and is_tuple(elem(reason, 0)) and
+                tuple_size(elem(reason, 0)) >= 1 and elem(elem(reason, 0), 0) == :timeout) do
     conn
     |> put_resp_content_type("application/json")
     |> put_resp_header("retry-after", "1")
@@ -6830,4 +7180,8 @@ defmodule OptimalEngine.API.Router do
     |> put_resp_content_type("application/json")
     |> send_resp(conn.status, Jason.encode!(%{error: error}))
   end
+
+  defp timeout_exit?({:timeout, _}), do: true
+  defp timeout_exit?({inner, _}) when is_tuple(inner), do: timeout_exit?(inner)
+  defp timeout_exit?(_), do: false
 end

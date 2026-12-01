@@ -21,6 +21,7 @@ defmodule OptimalEngine.Insight.MemoryExtractor do
   """
 
   alias OptimalEngine.Embed.Ollama, as: Ollama
+  alias OptimalEngine.Pipeline.EntityFilter
   alias OptimalEngine.Routing
   alias OptimalEngine.SafeAtom
   require Logger
@@ -99,7 +100,7 @@ defmodule OptimalEngine.Insight.MemoryExtractor do
     proper_nouns = extract_proper_nouns(text)
 
     (topology_matches ++ proper_nouns)
-    |> Enum.uniq()
+    |> EntityFilter.filter()
   rescue
     err ->
       Logger.warning("MemoryExtractor.extract_entities/1 failed: #{inspect(err)}")
@@ -367,9 +368,9 @@ defmodule OptimalEngine.Insight.MemoryExtractor do
     |> List.flatten()
     |> Enum.reject(fn noun ->
       words = String.split(noun, " ")
-      Enum.all?(words, &(&1 in @stopwords))
+      Enum.all?(words, &(&1 in @stopwords)) or not EntityFilter.valid_entity?(noun)
     end)
-    |> Enum.uniq()
+    |> EntityFilter.filter()
   end
 
   defp deduplicate_by_content(memories) do

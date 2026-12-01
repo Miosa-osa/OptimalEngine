@@ -110,7 +110,7 @@ defmodule OptimalEngine.Store.Postgres do
 
   @insert_entity """
   INSERT INTO entities (context_id, name, type, workspace_id, tenant_id)
-  VALUES ($1, $2, 'person', $3, $4)
+  VALUES ($1, $2, $3, $4, $5)
   ON CONFLICT DO NOTHING
   """
 
@@ -341,8 +341,9 @@ defmodule OptimalEngine.Store.Postgres do
        when is_list(entities) do
     workspace_id = context.workspace_id || "default"
 
-    for entity <- entities do
-      txn_native(txn, @insert_entity, [id, entity, workspace_id, tenant_id])
+    for entity <- OptimalEngine.Pipeline.EntityFilter.filter(entities) do
+      type = OptimalEngine.Pipeline.EntityFilter.infer_type(entity)
+      txn_native(txn, @insert_entity, [id, entity, type, workspace_id, tenant_id])
     end
   end
 
