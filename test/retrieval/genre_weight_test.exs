@@ -3,13 +3,13 @@ defmodule OptimalEngine.Retrieval.GenreWeightTest do
   A connector's bulk activity log ranks below the meeting or document that
   answers a content question.
 
-  In agency-miosa, "Agency MIOSA brand logo colors typography" returned the
-  daily HighLevel digests ("HighLevel AgencyMIOSA: 8 messages, 0 contacts",
-  score 13.93) ahead of every meeting (4.99): a digest repeats the account's
-  name, its contacts and its asset links in every message it lists, so its
-  term frequencies beat a meeting that discusses the brand once (OE-004,
-  2026-11-30). Logs (genre `log`, which OptimalOS gives every connector
-  digest) now weigh a third in full-text relevance, configurable per genre
+  On a live store, a search for a company's brand, logo, colors and typography
+  returned a CRM connector's daily digests (score 13.93) ahead of every meeting
+  (4.99): a digest repeats the account's name, its contacts and its asset links
+  in every message it lists, so its term frequencies beat a meeting that
+  discusses the brand once. Logs (genre `log`, which a capture pipeline gives
+  every connector digest) now weigh a third in full-text relevance, configurable
+  per genre
   with `genre_weights` in config.yaml.
   """
 

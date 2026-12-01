@@ -5958,20 +5958,26 @@ defmodule OptimalEngine.API.Router do
     end
   end
 
+  # Each node that holds a context, with the kind the workspace's topology gives
+  # it (`nodes.kind`); `type` is null for a name no node row declares, such as
+  # the inbox.
   defp fetch_node_summary(workspace_id, tenant_id) do
     case Store.raw_query(
            """
-           SELECT node, COUNT(*) as count, MAX(modified_at) as last_modified
-           FROM contexts
-           WHERE workspace_id = ?1 AND tenant_id = ?2
-           GROUP BY node
-           ORDER BY node
+           SELECT c.node, COUNT(*) as count, MAX(c.modified_at) as last_modified,
+                  (SELECT n.kind FROM nodes n
+                   WHERE n.workspace_id = ?1 AND n.tenant_id = ?2 AND n.slug = c.node
+                   LIMIT 1) as kind
+           FROM contexts c
+           WHERE c.workspace_id = ?1 AND c.tenant_id = ?2
+           GROUP BY c.node
+           ORDER BY c.node
            """,
            [workspace_id, tenant_id]
          ) do
       {:ok, rows} ->
-        Enum.map(rows, fn [node, count, last_mod] ->
-          %{node: node, context_count: count, last_modified: last_mod}
+        Enum.map(rows, fn [node, count, last_mod, kind] ->
+          %{node: node, context_count: count, last_modified: last_mod, type: kind}
         end)
 
       _ ->
