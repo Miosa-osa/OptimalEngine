@@ -188,6 +188,7 @@ defmodule OptimalEngine.Signals.DataClass do
            SELECT metadata
            FROM contexts
            WHERE id = ?1 AND tenant_id = ?2 AND workspace_id = ?3 AND archived_at IS NULL
+           ORDER BY id
            LIMIT 1
            """,
            [signal_id, tenant_id, workspace_id]
@@ -209,6 +210,7 @@ defmodule OptimalEngine.Signals.DataClass do
            SELECT id, security_labels, metadata, created_by
            FROM source_packages
            WHERE id = ?1 AND tenant_id = ?2 AND workspace_id = ?3
+           ORDER BY id
            LIMIT 1
            """,
            [id, tenant_id, workspace_id]

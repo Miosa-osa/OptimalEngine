@@ -105,13 +105,9 @@ defmodule OptimalEngine.Memory do
         metadata: %{"versioned_memory_id" => mem.id}
       )
 
-    bridge_actor =
-      Map.get(attrs, :actor_id) || Map.get(attrs, :created_by) || Map.get(attrs, :author) ||
-        "system:memory-#{operation}-bridge"
-
     claim_opts = [
-      actor_id: bridge_actor,
-      extracted_by: bridge_actor,
+      actor_id: "system:memory-#{operation}-bridge",
+      extracted_by: "system:memory-#{operation}-bridge",
       claim_type: "memory_candidate",
       claim_text: content,
       metadata: governed_memory_metadata(attrs, gate, true, %{"versioned_memory_id" => mem.id})

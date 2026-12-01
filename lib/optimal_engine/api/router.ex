@@ -6414,7 +6414,9 @@ defmodule OptimalEngine.API.Router do
              sn_ratio, content, l0_abstract, l1_overview, modified_at,
              architecture_id, metadata
       FROM contexts
-      WHERE id = ?1 AND workspace_id = ?2 AND tenant_id = ?3 LIMIT 1
+      WHERE id = ?1 AND workspace_id = ?2 AND tenant_id = ?3
+      ORDER BY id
+      LIMIT 1
       """,
       [id, workspace_id, tenant_id]
     )

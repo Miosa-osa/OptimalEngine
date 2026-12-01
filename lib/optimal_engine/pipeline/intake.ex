@@ -103,7 +103,6 @@ defmodule OptimalEngine.Pipeline.Intake do
   alias OptimalEngine.Pipeline.Intake.Skeleton, as: Skeleton
   alias OptimalEngine.Pipeline.Router, as: Router
   alias OptimalEngine.Pipeline.SemanticProcessor, as: SemanticProcessor
-  alias OptimalEngine.API.Actor
   alias OptimalEngine.Signal
   alias OptimalEngine.Signal.{ModeDetector, TextHead, TimeLimit}
   alias OptimalEngine.Signals.Provenance
@@ -801,17 +800,22 @@ defmodule OptimalEngine.Pipeline.Intake do
   end
 
   defp context_metadata(signal_id, source_package, scope) do
-    actor = scope.actor || source_package.created_by || Actor.local_operator()
+    actor = scope.actor || source_package.created_by
     preserved = preserved_metadata(signal_id)
 
     base =
       preserved
       |> Map.put("source_package_id", source_package.id)
       |> then(fn meta ->
-        if Map.has_key?(preserved, "created_by") or Map.has_key?(preserved, "author") do
-          Provenance.stamp_update(meta, actor)
-        else
-          Provenance.stamp_create(meta, actor)
+        cond do
+          is_nil(actor) ->
+            meta
+
+          Map.has_key?(preserved, "created_by") or Map.has_key?(preserved, "author") ->
+            Provenance.stamp_update(meta, actor)
+
+          true ->
+            Provenance.stamp_create(meta, actor)
         end
       end)
 

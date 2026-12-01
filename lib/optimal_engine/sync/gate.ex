@@ -271,7 +271,7 @@ defmodule OptimalEngine.Sync.Gate do
 
   defp current_context_restricted?(gate, id) when is_binary(id) and id != "" do
     memoized(gate, {:signal_restricted_ctx, id}, fn ->
-      case query!("SELECT metadata FROM contexts WHERE id = ?1 LIMIT 1", [id]) do
+      case query!("SELECT metadata FROM contexts WHERE id = ?1 ORDER BY id LIMIT 1", [id]) do
         [[meta_json]] ->
           meta = SecurityLabels.metadata_map(meta_json)
 
@@ -288,7 +288,7 @@ defmodule OptimalEngine.Sync.Gate do
 
   defp current_source_package_restricted?(gate, id) when is_binary(id) and id != "" do
     memoized(gate, {:signal_restricted_sp, id}, fn ->
-      case query!("SELECT metadata FROM source_packages WHERE id = ?1 LIMIT 1", [id]) do
+      case query!("SELECT metadata FROM source_packages WHERE id = ?1 ORDER BY id LIMIT 1", [id]) do
         [[meta_json]] -> row_data_class_restricted?(%{"metadata" => meta_json})
         _ -> false
       end
@@ -1619,7 +1619,7 @@ defmodule OptimalEngine.Sync.Gate do
       columns = Lineage.columns(spec)
 
       sql =
-        "SELECT #{Enum.map_join(columns, ", ", &quote_name/1)} FROM #{quote_name(table)} WHERE #{quote_name(key)} = ?1 LIMIT 1"
+        "SELECT #{Enum.map_join(columns, ", ", &quote_name/1)} FROM #{quote_name(table)} WHERE #{quote_name(key)} = ?1 ORDER BY #{quote_name(key)} LIMIT 1"
 
       case query!(sql, [id]) do
         [values | _] -> columns |> Enum.zip(values) |> Map.new()
