@@ -880,6 +880,97 @@ defmodule OptimalEngine.CorpusOrganizer do
     end)
   end
 
+  @doc """
+  Files a context under another node of the workspace it is in.
+
+  Options: `:tenant_id` and `:workspace_id` (both required); `:filed_by`, the
+  actor, kept with the move.
+
+  The context keeps its id, address, date, text and everything derived from
+  it; only the node that holds it changes, and its `lives_in` edge with it.
+  The move is kept on the context as `metadata.filing` (from, to, when, by).
+
+  The node must be one the workspace declares (`{:error, :node_not_declared}`
+  otherwise): a context is never filed under a name that is not a node. A
+  context that is not in the workspace, is another tenant's, or is archived is
+  `{:error, :not_found}`.
+  """
+  @spec file_context(String.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def file_context(context_id, node, opts)
+      when is_binary(context_id) and is_binary(node) and is_list(opts) do
+    tenant_id = Keyword.fetch!(opts, :tenant_id)
+    workspace_id = Keyword.fetch!(opts, :workspace_id)
+    filed_by = Keyword.get(opts, :filed_by)
+
+    Store.transaction(fn txn ->
+      with {:ok, [[from]]} <-
+             Store.txn_query(
+               txn,
+               "SELECT node FROM contexts WHERE id = ?1 AND tenant_id = ?2 AND workspace_id = ?3 AND archived_at IS NULL",
+               [context_id, tenant_id, workspace_id]
+             ),
+           :ok <- check_node(txn, tenant_id, workspace_id, node),
+           {:ok, _} <-
+             Store.txn_execute(
+               txn,
+               "UPDATE contexts SET node = ?1 WHERE id = ?2 AND tenant_id = ?3 AND workspace_id = ?4",
+               [node, context_id, tenant_id, workspace_id]
+             ),
+           {:ok, _} <- record_filing(txn, context_id, tenant_id, from, node, filed_by),
+           {:ok, _} <- refile_edge(txn, context_id, tenant_id, workspace_id, node) do
+        {:ok, %{context_id: context_id, workspace_id: workspace_id, from: from, node: node}}
+      else
+        {:ok, _none} -> {:error, :not_found}
+        {:error, _} = error -> error
+      end
+    end)
+    |> tap(fn result ->
+      # The read cache holds the context under the node it was filed in before.
+      if match?({:ok, _}, result), do: Store.evict_cached([context_id])
+    end)
+  end
+
+  # A context is filed only under a node the workspace declares.
+  defp check_node(txn, tenant_id, workspace_id, node) do
+    case Store.txn_query(
+           txn,
+           "SELECT 1 FROM nodes WHERE workspace_id = ?1 AND tenant_id = ?2 AND slug = ?3 AND status = 'active'",
+           [workspace_id, tenant_id, node]
+         ) do
+      {:ok, [_ | _]} -> :ok
+      {:ok, []} -> {:error, :node_not_declared}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp record_filing(txn, context_id, tenant_id, from, to, filed_by) do
+    filed_at = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+    filing = %{"from" => from, "to" => to, "filed_at" => filed_at, "filed_by" => filed_by}
+
+    Store.txn_execute(
+      txn,
+      "UPDATE contexts SET metadata = json_set(COALESCE(metadata, '{}'), '$.filing', json(?1)) WHERE id = ?2 AND tenant_id = ?3",
+      [Jason.encode!(filing), context_id, tenant_id]
+    )
+  end
+
+  # The context lives in one node: the edge to the node it left goes, and one
+  # to the node it is filed under takes its place.
+  defp refile_edge(txn, context_id, tenant_id, workspace_id, node) do
+    with {:ok, _} <-
+           Store.txn_execute(
+             txn,
+             "DELETE FROM graph_edges WHERE workspace_id = ?1 AND source_id = ?2 AND relation = 'lives_in'",
+             [workspace_id, context_id]
+           ) do
+      Store.txn_execute(
+        txn,
+        "INSERT INTO graph_edges (tenant_id, workspace_id, source_id, target_id, relation, weight) VALUES (?1, ?2, ?3, ?4, 'lives_in', 1.0)",
+        [tenant_id, workspace_id, context_id, node]
+      )
+    end
+  end
+
   # The target of a move is an active workspace of the tenant; one of another
   # tenant is not registered as far as the caller can tell.
   defp check_target(txn, tenant_id, workspace_id) when is_binary(workspace_id) do

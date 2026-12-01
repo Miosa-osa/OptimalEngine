@@ -245,6 +245,7 @@ Routes: 321
 | POST | `/api/sessions/commit` | Router | write | workspace |
 | GET, POST | `/api/signal-events` | Router | GET: read; POST: write | workspace |
 | GET | `/api/signals/:id` | Router | read | workspace |
+| POST | `/api/signals/:id/node` | Router | write | workspace |
 | POST | `/api/signals/check` | Router | write | workspace |
 | GET | `/api/signals/classification` | Router | read | workspace |
 | GET | `/api/stats` | Router | read | workspace |

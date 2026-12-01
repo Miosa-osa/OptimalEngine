@@ -2167,6 +2167,37 @@ defmodule OptimalEngine.API.Router do
       else: send_resp(conn, 404, Jason.encode!(%{error: "signal not found"}))
   end
 
+  # POST /api/signals/:id/node — files a signal under another node of its
+  # workspace. Body: {"node": "<slug>", "workspace": "<id>"}. The node has to
+  # be one the workspace declares; the signal keeps its id, address and date.
+  post "/api/signals/:id/node" do
+    body = conn.body_params || %{}
+    workspace = body["workspace"] || query_param(conn, "workspace", "default")
+    node = body["node"]
+
+    if is_binary(node) and String.trim(node) != "" do
+      case OptimalEngine.CorpusOrganizer.file_context(id, String.trim(node),
+             tenant_id: conn.assigns[:current_tenant] || "default",
+             workspace_id: workspace,
+             filed_by: Actor.of(conn, body)
+           ) do
+        {:ok, result} ->
+          json(conn, %{result: result})
+
+        {:error, :not_found} ->
+          send_resp(conn, 404, Jason.encode!(%{error: "signal not found"}))
+
+        {:error, :node_not_declared} ->
+          conn |> put_status(422) |> json(%{error: "node_not_declared"})
+
+        {:error, reason} ->
+          conn |> put_status(422) |> json(%{error: inspect(reason)})
+      end
+    else
+      send_resp(conn, 400, Jason.encode!(%{error: "node is required"}))
+    end
+  end
+
   # GET /api/activity — reverse-chron events (audit log). Params:
   #   limit=N   (default 50, max 200 via pagination; legacy max 1000 honoured when no offset given)
   #   offset=N  (default 0)
