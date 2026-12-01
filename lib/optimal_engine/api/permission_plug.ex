@@ -13,7 +13,8 @@ defmodule OptimalEngine.API.PermissionPlug do
   remains available, but claim review still requires an explicit reviewer.
   Authenticated review identities come from the key, never request input.
   """
-  @read_posts ~w(/api/rag /api/assemble /api/reconstruct /api/render/context /api/storage/plan /api/routing/classify)
+  @read_posts ~w(/api/rag /api/assemble /api/reconstruct /api/render/context /api/storage/plan /api/routing/classify
+                 /api/stores/audit/jobs)
   @topology_roots ~w(nodes organizations entities entity-mentions entity-relationships review data-steward workspaces
                      topology routing protocol)
   @behaviour Plug

@@ -15,7 +15,7 @@ A key whose metadata grants app data access (`/api/data/keys`) is confined to `/
 `GET /api/authority/evidence/export` takes `after`, `limit` (at most 10,000), `until` and `format` (`json`, or `ndjson`: each entry on a line with `"type": "entry"`, then an `export_end` line with `head`, `head_signature`, `total`, `complete` and `next_after`), and returns `entries`, `head` (`{"seq", "hash"}` of the chain's last entry or the entry at `until`, `null` for an empty chain), `head_signature`, `total` (the chain from seq 1 through the head, the same on every page), `complete` (true only on the page ending at the head) and `next_after`; an `after` or `until` that is not a signed 64-bit integer, or an `until` beyond the head or below `after`, answers 400, and `docs/guides/optimal-authority.md` has the paging rule.
 `GET /api/authority/evidence/keys/:kid` returns one evidence key of the tenant as a public JWK (`kty`, `crv`, `kid`, `x`, `alg` `EdDSA`, `optimal_purpose` `evidence`, and `retired_at` in ISO 8601 UTC when the key is retired); a kid that is unknown, a grant key's or a revoked key's answers 404.
 `GET /api/search` returns each hit's whole text in `content` by default; `content=snippet` returns the first 600 bytes instead, beside the `l0_abstract`, and `content_truncated` (in both shapes) says whether text was cut. `GET /api/read?tier=full` reads one document whole. A document is one result: hits with the same URI, and a signal with its cross-reference copies (`metadata.cross_ref_of`), collapse to the best ranked. A workspace nothing was written to answers an empty list (a registered workspace of another tenant answers 404).
-`GET /api/graph` returns the whole workspace unless `limit` (at most 200) is given; `limit` and `offset` then window the contexts, the edges are those between the contexts of the window, and the entities number at most `limit`. An `offset` without a `limit` skips that many contexts and returns the rest, with only the edges between them, and every entity. `stats` always reports the whole workspace and `pagination` the window (`limit` is null when none was given).
+`GET /api/graph` returns the whole workspace unless `limit` (at most 200) is given; `limit` and `offset` then window the contexts, the edges are those between the contexts of the window, and the entities number at most `limit`. An `offset` without a `limit` skips that many contexts and returns the rest, with only the edges between them, and every entity. `stats` always reports the whole workspace and `pagination` the window (`limit` is null when none was given). Each entry of `nodes` carries `type`, the kind the workspace's topology gives that node (`project`, `person`, `domain`), or null for a name no node declares.
 `GET /api/batch/export/signals`, `/memories` and `/workspace` return everything the caller may see unless `limit` (at most 200) is given; `limit` and `offset` then window the list, oldest first. `pagination` is in every answer (`limit` is null when none was given), and `complete` is false while rows were withheld or the window stops short of the end.
 `GET /api/stats` counts one workspace in the caller's tenant (the one named by `workspace`, else `default`), names it in `workspace_id`, and keeps `cache_size` as 0 (the cache belongs to the process, not a workspace).
 
@@ -28,7 +28,7 @@ A key without a `"*"` label grant is also not shown rows above the Engine's ceil
 The recommended grants for a machine key are `{"allowed_security_labels": ["public", "internal", "confidential"], "allowed_partitions": []}`.
 `docs/guides/replication.md` has the rule and the routes it does not cover yet.
 
-Routes: 319
+Routes: 323
 
 | Method | Path | Router | Grant | Workspace |
 | --- | --- | --- | --- | --- |
@@ -245,6 +245,7 @@ Routes: 319
 | POST | `/api/sessions/commit` | Router | write | workspace |
 | GET, POST | `/api/signal-events` | Router | GET: read; POST: write | workspace |
 | GET | `/api/signals/:id` | Router | read | workspace |
+| POST | `/api/signals/:id/node` | Router | write | workspace |
 | POST | `/api/signals/check` | Router | write | workspace |
 | GET | `/api/signals/classification` | Router | read | workspace |
 | GET | `/api/stats` | Router | read | workspace |
@@ -262,6 +263,8 @@ Routes: 319
 | GET | `/api/stores/:id` | Router | read | tenant |
 | GET | `/api/stores/:id/records` | Router | read | tenant |
 | GET | `/api/stores/audit` | Router | read | tenant |
+| POST | `/api/stores/audit/jobs` | Router | read | tenant |
+| GET | `/api/stores/audit/jobs/:id` | Router | read | tenant |
 | GET, POST | `/api/subscriptions` | Router | GET: read; POST: write | workspace |
 | DELETE | `/api/subscriptions/:id` | Router | write | workspace |
 | POST | `/api/subscriptions/:id/pause` | Router | write | workspace |
@@ -306,5 +309,6 @@ Routes: 319
 | POST | `/api/workspaces/:id/archive` | Router | topology:write | workspace |
 | POST | `/api/workspaces/:id/bundle` | Router | admin | workspace |
 | GET, PATCH | `/api/workspaces/:id/config` | Router | GET: read; PATCH: topology:write | workspace |
+| PUT | `/api/workspaces/:id/data-class` | Router | topology:write | workspace |
 | POST | `/api/workspaces/:id/finalize-move` | Router | admin | workspace |
 | PUT | `/api/workspaces/:id/share` | Router | topology:write | workspace |

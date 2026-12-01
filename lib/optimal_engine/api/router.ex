@@ -1440,9 +1440,56 @@ defmodule OptimalEngine.API.Router do
     json(conn, %{stores: stores, count: length(stores)})
   end
 
+  # The storage audit (OptimalEngine.StorageAudit.Jobs). This route answers as
+  # it always has, 200 or 503 with the audit, when the audit finishes within
+  # `wait` seconds (default 60, at most 120); a store too large for that gets
+  # 202 with the job, its status URL in `Location`. `wait=0` answers at once.
   get "/api/stores/audit" do
-    audit = OptimalEngine.StorageAudit.run()
-    conn |> put_status(if(audit.ok, do: 200, else: 503)) |> json(audit)
+    wait_s =
+      conn
+      |> query_param("wait", "60")
+      |> OptimalEngine.API.IntParam.parse(60, partial: true)
+      |> max(0)
+      |> min(120)
+
+    {:ok, job, _state} = OptimalEngine.StorageAudit.Jobs.start()
+
+    case OptimalEngine.StorageAudit.Jobs.await(job.job_id, wait_s * 1_000) do
+      {:ok, %{status: "completed", result: audit}} ->
+        conn |> put_status(if(audit.ok, do: 200, else: 503)) |> json(audit)
+
+      {:ok, job} ->
+        audit_job_resp(conn, job, if(job.status == "failed", do: 500, else: 202))
+
+      {:error, :not_found} ->
+        conn |> put_status(404) |> json(%{error: "job_not_found"})
+    end
+  end
+
+  # Starts the storage audit as a job, or returns the one running. 202 with
+  # the job; `Location` is its status URL.
+  post "/api/stores/audit/jobs" do
+    {:ok, job, state} = OptimalEngine.StorageAudit.Jobs.start()
+
+    conn
+    |> audit_job_resp(
+      Map.put(job, :state, if(state == :started, do: "queued", else: "already_running")),
+      202
+    )
+  end
+
+  get "/api/stores/audit/jobs/:id" do
+    case OptimalEngine.StorageAudit.Jobs.get(id) do
+      {:ok, job} -> json(conn, job)
+      {:error, :not_found} -> conn |> put_status(404) |> json(%{error: "job_not_found"})
+    end
+  end
+
+  defp audit_job_resp(conn, job, status) do
+    conn
+    |> put_resp_header("location", job.status_url)
+    |> put_status(status)
+    |> json(job)
   end
 
   # Size profile, usage against its limits, and use-case presets (SetupAPI).
@@ -2126,6 +2173,37 @@ defmodule OptimalEngine.API.Router do
       else: send_resp(conn, 404, Jason.encode!(%{error: "signal not found"}))
   end
 
+  # POST /api/signals/:id/node — files a signal under another node of its
+  # workspace. Body: {"node": "<slug>", "workspace": "<id>"}. The node has to
+  # be one the workspace declares; the signal keeps its id, address and date.
+  post "/api/signals/:id/node" do
+    body = conn.body_params || %{}
+    workspace = body["workspace"] || query_param(conn, "workspace", "default")
+    node = body["node"]
+
+    if is_binary(node) and String.trim(node) != "" do
+      case OptimalEngine.CorpusOrganizer.file_context(id, String.trim(node),
+             tenant_id: conn.assigns[:current_tenant] || "default",
+             workspace_id: workspace,
+             filed_by: Actor.of(conn, body)
+           ) do
+        {:ok, result} ->
+          json(conn, %{result: result})
+
+        {:error, :not_found} ->
+          send_resp(conn, 404, Jason.encode!(%{error: "signal not found"}))
+
+        {:error, :node_not_declared} ->
+          conn |> put_status(422) |> json(%{error: "node_not_declared"})
+
+        {:error, reason} ->
+          conn |> put_status(422) |> json(%{error: inspect(reason)})
+      end
+    else
+      send_resp(conn, 400, Jason.encode!(%{error: "node is required"}))
+    end
+  end
+
   # GET /api/activity — reverse-chron events (audit log). Params:
   #   limit=N   (default 50, max 200 via pagination; legacy max 1000 honoured when no offset given)
   #   offset=N  (default 0)
@@ -2289,14 +2367,22 @@ defmodule OptimalEngine.API.Router do
         organization_id = Map.get(body, "organization", OptimalEngine.Organization.default_id())
         description = Map.get(body, "description")
 
-        case OptimalEngine.WorkspaceTopology.create_workspace(%{
-               slug: slug,
-               name: name,
-               description: description,
-               tenant_id: tenant_id,
-               organization_id: organization_id,
-               external_id: Map.get(body, "external_id")
-             }) do
+        create_attrs =
+          %{
+            slug: slug,
+            name: name,
+            description: description,
+            tenant_id: tenant_id,
+            organization_id: organization_id,
+            external_id: Map.get(body, "external_id")
+          }
+          |> then(fn acc ->
+            if Map.has_key?(body, "data_class") and not is_nil(body["data_class"]),
+              do: Map.put(acc, :data_class, body["data_class"]),
+              else: acc
+          end)
+
+        case OptimalEngine.WorkspaceTopology.create_workspace(create_attrs) do
           {:ok, ws} ->
             conn
             |> put_resp_content_type("application/json")
@@ -2304,6 +2390,16 @@ defmodule OptimalEngine.API.Router do
 
           {:error, reason} when reason in [:invalid_slug, :invalid_workspace_id] ->
             send_resp(conn, 400, Jason.encode!(%{error: Atom.to_string(reason)}))
+
+          {:error, :invalid_data_class} ->
+            send_resp(
+              conn,
+              400,
+              Jason.encode!(%{
+                error: "invalid_data_class",
+                allowed: OptimalEngine.Workspace.data_classes()
+              })
+            )
 
           {:error, reason} when reason in [:slug_taken, :slug_reserved, :external_id_taken] ->
             send_resp(conn, 409, Jason.encode!(%{error: Atom.to_string(reason)}))
@@ -2347,6 +2443,11 @@ defmodule OptimalEngine.API.Router do
       |> maybe_put(:description, Map.get(body, "description"))
       |> maybe_put(:slug, Map.get(body, "slug"))
       |> maybe_put(:external_id, Map.get(body, "external_id"))
+      |> then(fn acc ->
+        if Map.has_key?(body, "data_class"),
+          do: Map.put(acc, :data_class, Map.get(body, "data_class")),
+          else: acc
+      end)
 
     result =
       with {:ok, workspace} <-
@@ -2370,11 +2471,52 @@ defmodule OptimalEngine.API.Router do
       {:error, :not_found} ->
         send_resp(conn, 404, Jason.encode!(%{error: "workspace not found"}))
 
+      {:error, :invalid_data_class} ->
+        send_resp(
+          conn,
+          400,
+          Jason.encode!(%{
+            error: "invalid_data_class",
+            allowed: OptimalEngine.Workspace.data_classes()
+          })
+        )
+
       {:error, reason} when reason in [:invalid_slug, :invalid_external_id] ->
         send_resp(conn, 400, Jason.encode!(%{error: Atom.to_string(reason)}))
 
       {:error, reason} when reason in @workspace_conflicts ->
         send_resp(conn, 409, Jason.encode!(%{error: Atom.to_string(reason)}))
+
+      {:error, reason} ->
+        send_resp(conn, 500, Jason.encode!(%{error: inspect(reason)}))
+    end
+  end
+
+  # PUT /api/workspaces/:id/data-class — set a workspace's data class
+  # (public, internal, confidential, or restricted).
+  put "/api/workspaces/:id/data-class" do
+    body = conn.body_params || %{}
+    workspace_id = URI.decode(id)
+
+    case OptimalEngine.Workspace.set_data_class(workspace_id, Map.get(body, "data_class"),
+           actor: Actor.of(conn, body),
+           authority: grants(conn)
+         ) do
+      {:ok, ws} ->
+        json(conn, workspace_to_map(ws))
+
+      {:error, :not_found} ->
+        send_resp(conn, 404, Jason.encode!(%{error: "workspace not found"}))
+
+      {:error, :invalid_data_class} ->
+        send_resp(
+          conn,
+          400,
+          Jason.encode!(%{
+            error: "invalid_data_class",
+            allowed: OptimalEngine.Workspace.data_classes()
+          })
+        )
 
       {:error, reason} ->
         send_resp(conn, 500, Jason.encode!(%{error: inspect(reason)}))
@@ -4033,7 +4175,21 @@ defmodule OptimalEngine.API.Router do
           if(body["write_files"] == false, do: Keyword.put(acc, :write_files, false), else: acc)
         end)
 
-      case ingest_occurred_at(body["occurred_at"]) do
+      with {:ok, occurred_at} <- ingest_occurred_at(body["occurred_at"]),
+           {:ok, security_labels} <- ingest_security_labels(body) do
+        intake_opts =
+          intake_opts
+          |> then(fn acc ->
+            if occurred_at, do: Keyword.put(acc, :occurred_at, occurred_at), else: acc
+          end)
+          |> then(fn acc ->
+            if security_labels != [],
+              do: Keyword.put(acc, :security_labels, security_labels),
+              else: acc
+          end)
+
+        ingest_and_reply(conn, text, intake_opts)
+      else
         :error ->
           send_resp(
             conn,
@@ -4041,16 +4197,60 @@ defmodule OptimalEngine.API.Router do
             Jason.encode!(%{error: "occurred_at must be an ISO 8601 date or date-time"})
           )
 
-        {:ok, occurred_at} ->
-          intake_opts =
-            if occurred_at,
-              do: Keyword.put(intake_opts, :occurred_at, occurred_at),
-              else: intake_opts
+        {:error, :invalid_data_class} ->
+          send_resp(
+            conn,
+            400,
+            Jason.encode!(%{
+              error: "invalid_data_class",
+              allowed: OptimalEngine.Workspace.data_classes()
+            })
+          )
 
-          ingest_and_reply(conn, text, intake_opts)
+        {:error, :invalid_security_labels} ->
+          send_resp(
+            conn,
+            400,
+            Jason.encode!(%{error: "security_labels must be a list of non-empty strings"})
+          )
       end
     end
   end
+
+  defp ingest_security_labels(body) do
+    with {:ok, data_class} <- ingest_data_class(Map.get(body, "data_class")),
+         {:ok, labels} <- ingest_label_list(Map.get(body, "security_labels")) do
+      combined =
+        case data_class do
+          nil -> labels
+          class -> Enum.uniq([class | labels])
+        end
+
+      {:ok, combined}
+    end
+  end
+
+  defp ingest_data_class(nil), do: {:ok, nil}
+
+  defp ingest_data_class(class) when is_binary(class) do
+    if OptimalEngine.Workspace.valid_data_class?(class),
+      do: {:ok, class},
+      else: {:error, :invalid_data_class}
+  end
+
+  defp ingest_data_class(_other), do: {:error, :invalid_data_class}
+
+  defp ingest_label_list(nil), do: {:ok, []}
+
+  defp ingest_label_list(labels) when is_list(labels) do
+    if Enum.all?(labels, &(is_binary(&1) and String.trim(&1) != "")) do
+      {:ok, labels |> Enum.map(&String.trim/1) |> Enum.uniq()}
+    else
+      {:error, :invalid_security_labels}
+    end
+  end
+
+  defp ingest_label_list(_other), do: {:error, :invalid_security_labels}
 
   # A capture importer knows when the item happened (a message day, a meeting start);
   # the signal is dated then instead of at intake. A bare date means noon UTC, so the
@@ -4086,7 +4286,9 @@ defmodule OptimalEngine.API.Router do
             genre: sig.genre,
             type: sig.type,
             entities: sig.entities,
-            source_package_id: result[:source_package] && result.source_package.id
+            source_package_id: result[:source_package] && result.source_package.id,
+            security_labels:
+              (result[:source_package] && result.source_package.security_labels) || []
           })
         )
 
@@ -4728,6 +4930,7 @@ defmodule OptimalEngine.API.Router do
       status: Atom.to_string(ws.status),
       created_at: ws.created_at,
       archived_at: ws.archived_at,
+      data_class: Map.get(ws.metadata || %{}, "data_class"),
       metadata: ws.metadata
     }
   end
@@ -5917,20 +6120,26 @@ defmodule OptimalEngine.API.Router do
     end
   end
 
+  # Each node that holds a context, with the kind the workspace's topology gives
+  # it (`nodes.kind`); `type` is null for a name no node row declares, such as
+  # the inbox.
   defp fetch_node_summary(workspace_id, tenant_id) do
     case Store.raw_query(
            """
-           SELECT node, COUNT(*) as count, MAX(modified_at) as last_modified
-           FROM contexts
-           WHERE workspace_id = ?1 AND tenant_id = ?2
-           GROUP BY node
-           ORDER BY node
+           SELECT c.node, COUNT(*) as count, MAX(c.modified_at) as last_modified,
+                  (SELECT n.kind FROM nodes n
+                   WHERE n.workspace_id = ?1 AND n.tenant_id = ?2 AND n.slug = c.node
+                   LIMIT 1) as kind
+           FROM contexts c
+           WHERE c.workspace_id = ?1 AND c.tenant_id = ?2
+           GROUP BY c.node
+           ORDER BY c.node
            """,
            [workspace_id, tenant_id]
          ) do
       {:ok, rows} ->
-        Enum.map(rows, fn [node, count, last_mod] ->
-          %{node: node, context_count: count, last_modified: last_mod}
+        Enum.map(rows, fn [node, count, last_mod, kind] ->
+          %{node: node, context_count: count, last_modified: last_mod, type: kind}
         end)
 
       _ ->
@@ -6660,7 +6869,7 @@ defmodule OptimalEngine.API.Router do
         id: Map.get(ctx, :id),
         title: Map.get(ctx, :title),
         node: Map.get(ctx, :node),
-        genre: Map.get(ctx, :genre),
+        genre: search_genre(ctx),
         uri: Map.get(ctx, :uri),
         content: content,
         content_truncated: cut?,
@@ -6677,6 +6886,11 @@ defmodule OptimalEngine.API.Router do
   end
 
   defp format_search_results(_, _workspace, _full_content?), do: []
+
+  # A signal's genre is on its signal (OptimalEngine.Context); a hit shows it,
+  # so a client can tell a connector's log from a meeting or a document.
+  defp search_genre(%{signal: %{genre: genre}}) when is_binary(genre), do: genre
+  defp search_genre(ctx), do: Map.get(ctx, :genre)
 
   # `content=snippet`: a hit carries the start of its text, not the text; the
   # whole of it is one `GET /api/read?tier=full` away. `byte_slice` keeps the

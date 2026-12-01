@@ -312,7 +312,8 @@ defmodule OptimalEngine.Sync do
     max_class = Keyword.get(opts, :max_class, "confidential")
     base = base_for(opts, tenant_id, workspace_id, local)
 
-    if Gate.workspace_rank(workspace_id) > Gate.class_rank(max_class) do
+    if Gate.workspace_restricted?(workspace_id) or
+         Gate.workspace_rank(workspace_id) > Gate.class_rank(max_class) do
       {:error, :workspace_class_above_gate}
     else
       columns = batch_columns(mutations)
@@ -3263,7 +3264,7 @@ defmodule OptimalEngine.Sync do
   end
 
   defp releasable(mutations, gate) do
-    if Gate.workspace_above?(gate),
+    if Gate.workspace_restricted?(gate.workspace_id) or Gate.workspace_above?(gate),
       do: [],
       else: Enum.reject(mutations, &Gate.hold?(gate, &1))
   end

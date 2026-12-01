@@ -108,11 +108,7 @@ defmodule OptimalEngine.Insight.Reweave do
   # ---------------------------------------------------------------------------
 
   defp do_search(query, limit, ws) do
-    case GenServer.call(
-           OptimalEngine.Retrieval.Search,
-           {:search, query, [limit: limit, workspace_id: ws]},
-           15_000
-         ) do
+    case OptimalEngine.Retrieval.Search.search(query, limit: limit, workspace_id: ws) do
       {:ok, results} -> results
       _ -> []
     end

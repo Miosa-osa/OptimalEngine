@@ -1,5 +1,15 @@
 defmodule OptimalEngine.StorageAudit do
-  @moduledoc "Deep, read-only health audit for every engine storage layer."
+  @moduledoc """
+  Deep, read-only health audit for every engine storage layer.
+
+  The audit reads the whole store, which takes minutes on a store of several
+  GB. On SQLite its statements run on a read-only connection of their own, as
+  the integrity check's always has: write-ahead logging lets that reader run
+  beside the Store's writes, so a scan of every vector or a foreign key check
+  no longer holds every other request behind it for as long as it takes. A
+  store that cannot be opened read-only, and PostgreSQL, are read through the
+  Store. Over HTTP the audit runs as a job (`OptimalEngine.StorageAudit.Jobs`).
+  """
 
   alias OptimalEngine.{Backup, StorageCatalog, Store}
   alias OptimalEngine.Backup.Schedule
@@ -10,24 +20,75 @@ defmodule OptimalEngine.StorageAudit do
 
   @spec run() :: map()
   def run do
-    checks = [
-      check("sqlite_integrity", &sqlite_integrity/0),
-      check("foreign_keys", &foreign_keys/0),
-      check("migrations", &migrations/0),
-      check("logical_stores", &logical_stores/0),
-      check("fts_parity", &fts_parity/0),
-      check("workspace_scope", &workspace_scope/0),
-      check("vector_integrity", &vector_integrity/0),
-      check("active_test_fixtures", &active_test_fixtures/0),
-      check("asset_files", &asset_files/0),
-      check("verified_backup", &verified_backup/0),
-      check("offsite_backup_schedule", &offsite_backup_schedule/0),
-      check("rlm_runtime", &rlm_runtime/0),
-      check("cache", &cache/0)
-    ]
+    with_reader(fn query ->
+      checks = [
+        check("sqlite_integrity", &sqlite_integrity/0),
+        check("foreign_keys", fn -> foreign_keys(query) end),
+        check("migrations", fn -> migrations(query) end),
+        check("logical_stores", &logical_stores/0),
+        check("fts_parity", fn -> fts_parity(query) end),
+        check("workspace_scope", fn -> workspace_scope(query) end),
+        check("vector_integrity", fn -> vector_integrity(query) end),
+        check("active_test_fixtures", fn -> active_test_fixtures(query) end),
+        check("asset_files", fn -> asset_files(query) end),
+        check("verified_backup", fn -> verified_backup(query) end),
+        check("offsite_backup_schedule", &offsite_backup_schedule/0),
+        check("rlm_runtime", &rlm_runtime/0),
+        check("cache", &cache/0)
+      ]
 
-    failures = Enum.reject(checks, & &1.ok)
-    %{ok: failures == [], checks: checks, failures: length(failures)}
+      failures = Enum.reject(checks, & &1.ok)
+      %{ok: failures == [], checks: checks, failures: length(failures)}
+    end)
+  end
+
+  @doc false
+  # The query function the checks read through, handed to `fun`: a read-only
+  # SQLite connection of the audit's own, closed after `fun` returns, or
+  # `Store.raw_query/2` (PostgreSQL, or a store that does not open read-only).
+  @spec with_reader((function() -> result)) :: result when result: term()
+  def with_reader(fun) when is_function(fun, 1) do
+    case open_reader() do
+      {:ok, db} ->
+        try do
+          fun.(fn sql, params -> read(db, sql, params) end)
+        after
+          Exqlite.Sqlite3.close(db)
+        end
+
+      :store ->
+        fun.(&Store.raw_query/2)
+    end
+  end
+
+  defp open_reader do
+    with true <- Store.selected?(OptimalEngine.Store.SQLite),
+         path when is_binary(path) <- Application.get_env(:optimal_engine, :db_path),
+         true <- File.regular?(path),
+         {:ok, db} <- Exqlite.Sqlite3.open(path, mode: :readonly) do
+      {:ok, db}
+    else
+      _ -> :store
+    end
+  end
+
+  defp read(db, sql, params) do
+    with {:ok, stmt} <- Exqlite.Sqlite3.prepare(db, sql) do
+      try do
+        with :ok <- Exqlite.Sqlite3.bind(stmt, params), do: rows(db, stmt, [])
+      after
+        Exqlite.Sqlite3.release(db, stmt)
+      end
+    end
+  end
+
+  defp rows(db, stmt, acc) do
+    case Exqlite.Sqlite3.step(db, stmt) do
+      {:row, row} -> rows(db, stmt, [row | acc])
+      :done -> {:ok, Enum.reverse(acc)}
+      :busy -> {:error, :busy}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   defp check(name, fun) do
@@ -65,16 +126,23 @@ defmodule OptimalEngine.StorageAudit do
     end
   end
 
-  defp foreign_keys do
-    case OptimalEngine.Store.Catalog.foreign_key_violations() do
+  # PostgreSQL enforces its foreign keys, and the catalog says so; SQLite's
+  # are checked by the pragma, on the audit's reader.
+  defp foreign_keys(query) do
+    violations =
+      if Store.selected?(OptimalEngine.Store.SQLite),
+        do: query.("PRAGMA foreign_key_check", []),
+        else: OptimalEngine.Store.Catalog.foreign_key_violations()
+
+    case violations do
       {:ok, []} -> {:ok, "no violations"}
       {:ok, rows} -> {:error, %{violations: length(rows)}}
       other -> {:error, other}
     end
   end
 
-  defp migrations do
-    with {:ok, [[applied]]} <- Store.raw_query("SELECT MAX(version) FROM schema_migrations", []),
+  defp migrations(query) do
+    with {:ok, [[applied]]} <- query.("SELECT MAX(version) FROM schema_migrations", []),
          expected <- OptimalEngine.Store.Migrations.all() |> List.last() |> elem(0),
          true <- applied == expected do
       {:ok, %{applied: applied, expected: expected}}
@@ -90,7 +158,7 @@ defmodule OptimalEngine.StorageAudit do
     if degraded == [], do: {:ok, %{available: length(stores)}}, else: {:error, degraded}
   end
 
-  defp fts_parity do
+  defp fts_parity(query) do
     sql = """
     SELECT
       (SELECT COUNT(*) FROM contexts),
@@ -98,7 +166,7 @@ defmodule OptimalEngine.StorageAudit do
       (SELECT COUNT(DISTINCT id) FROM contexts_fts)
     """
 
-    case Store.raw_query(sql, []) do
+    case query.(sql, []) do
       {:ok, [[contexts, fts, distinct]]} when contexts == fts and fts == distinct ->
         {:ok, %{contexts: contexts, indexed: fts}}
 
@@ -110,7 +178,7 @@ defmodule OptimalEngine.StorageAudit do
     end
   end
 
-  defp workspace_scope do
+  defp workspace_scope(query) do
     parts =
       Enum.map_join(
         @scoped_tables,
@@ -118,14 +186,14 @@ defmodule OptimalEngine.StorageAudit do
         &"(SELECT COUNT(*) FROM #{&1} WHERE workspace_id = 'default')"
       )
 
-    case scalar("SELECT #{parts}") do
+    case scalar(query, "SELECT #{parts}") do
       {:ok, 0} -> {:ok, "no legacy-default rows"}
       {:ok, count} -> {:error, %{legacy_default_rows: count}}
       other -> other
     end
   end
 
-  defp vector_integrity do
+  defp vector_integrity(query) do
     sql = """
     SELECT
       (SELECT COUNT(*) FROM vectors WHERE dimensions <= 0 OR length(embedding) != dimensions * 4),
@@ -134,14 +202,14 @@ defmodule OptimalEngine.StorageAudit do
       (SELECT COUNT(*) FROM chunk_embeddings e LEFT JOIN chunks c ON c.id = e.chunk_id WHERE c.id IS NULL)
     """
 
-    case Store.raw_query(sql, []) do
+    case query.(sql, []) do
       {:ok, [[0, 0, 0, 0]]} -> {:ok, "dimensions and references valid"}
       {:ok, [counts]} -> {:error, %{bad_counts: counts}}
       other -> {:error, other}
     end
   end
 
-  defp active_test_fixtures do
+  defp active_test_fixtures(query) do
     sql = """
     SELECT
       (SELECT COUNT(*) FROM workspaces WHERE status = 'active' AND id GLOB 'exampleorg-*:secrets'),
@@ -154,7 +222,7 @@ defmodule OptimalEngine.StorageAudit do
       ))
     """
 
-    case Store.raw_query(sql, []) do
+    case query.(sql, []) do
       {:ok, [[0, 0]]} ->
         {:ok, "none active"}
 
@@ -169,8 +237,8 @@ defmodule OptimalEngine.StorageAudit do
   # Assets are files on the local filesystem by default and objects in a bucket
   # when the workspace storage policy or the engine selects S3. Both are checked,
   # and an object that cannot be confirmed is a failure, not a pass.
-  defp asset_files do
-    case Store.raw_query("SELECT storage_path FROM assets", []) do
+  defp asset_files(query) do
+    case query.("SELECT storage_path FROM assets", []) do
       {:ok, rows} ->
         rows
         |> Enum.map(&hd/1)
@@ -184,7 +252,7 @@ defmodule OptimalEngine.StorageAudit do
   # The newest verified backup must exist somewhere. A local copy is the common
   # case; a backup whose local copy was removed after it was shipped offsite is
   # still a backup, so the object is confirmed before it is called missing.
-  defp verified_backup do
+  defp verified_backup(query) do
     sql = """
     SELECT storage_uri, checksum_sha256, offsite, metadata
     FROM backup_records
@@ -192,7 +260,7 @@ defmodule OptimalEngine.StorageAudit do
     ORDER BY verified_at DESC, #{OptimalEngine.Store.Catalog.insertion_order("id")} DESC LIMIT 1
     """
 
-    case Store.raw_query(sql, []) do
+    case query.(sql, []) do
       {:ok, [[path, checksum, offsite, metadata]]} when is_binary(checksum) ->
         cond do
           String.length(checksum) != 64 ->
@@ -281,8 +349,8 @@ defmodule OptimalEngine.StorageAudit do
     end
   end
 
-  defp scalar(sql) do
-    case Store.raw_query(sql, []) do
+  defp scalar(query, sql) do
+    case query.(sql, []) do
       {:ok, [[value]]} -> {:ok, value}
       other -> {:error, other}
     end

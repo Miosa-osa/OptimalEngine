@@ -75,22 +75,15 @@ defmodule OptimalEngine.TestSupport.RetrievalFixtures do
   @doc """
   Makes every search that scores a context raise, for the test that calls it.
 
-  The search process is given a topology whose half-life is zero, so the
-  freshness decay divides by zero. That is a request that fails inside the
-  process every tenant shares, the case the failure report exists for. The
-  process is restored when the test ends.
+  Searches are given a topology whose half-life is zero, so the freshness
+  decay divides by zero. That is a request that fails in the middle of a
+  search, the case the failure report exists for. The topology is restored
+  when the test ends.
   """
   def break_search do
-    original = :sys.get_state(OptimalEngine.Retrieval.Search)
-
-    :sys.replace_state(OptimalEngine.Retrieval.Search, fn state ->
-      %{state | topology: %{half_lives: %{"default" => 0}}}
-    end)
-
-    ExUnit.Callbacks.on_exit(fn ->
-      :sys.replace_state(OptimalEngine.Retrieval.Search, fn _state -> original end)
-    end)
-
+    original = OptimalEngine.Retrieval.Search.topology()
+    OptimalEngine.Retrieval.Search.put_topology(%{half_lives: %{"default" => 0}})
+    ExUnit.Callbacks.on_exit(fn -> OptimalEngine.Retrieval.Search.put_topology(original) end)
     :ok
   end
 

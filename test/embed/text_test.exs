@@ -1159,6 +1159,23 @@ defmodule OptimalEngine.Embed.TextTest do
       assert Text.status() == :ok
       assert_received {:embed_request, _, _, %{"input" => "health"}}
     end
+
+    test "a probe that runs out of time reports a slow embedder, not an unreachable one" do
+      slow = fn path, body ->
+        Process.sleep(400)
+        openai_meaning(path, body)
+      end
+
+      use_endpoint(start_stub(slow), status_probe_ms: 40)
+
+      capture_log(fn ->
+        report = OptimalEngine.Health.ready(embedder: :recent)
+        assert report.checks.embedder == {:warn, {:embedder_slow, :timeout}}
+        assert :embedder in report.degraded
+        assert OptimalEngine.Health.warnings(report) |> Enum.member?("embedder_slow")
+        refute OptimalEngine.Health.warnings(report) |> Enum.member?("embedder_unreachable")
+      end)
+    end
   end
 
   defp start_stub(respond) do

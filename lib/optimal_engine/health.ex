@@ -272,6 +272,9 @@ defmodule OptimalEngine.Health do
   defp embedder_problem({:embed_dimension_mismatch, got, want}),
     do: {:embedder_dimension_mismatch, got, want}
 
+  # The check ran out of its budget. The embedder may be answering, only
+  # slowly (a busy machine, a model being loaded); nothing says it is down.
+  defp embedder_problem(:timeout), do: {:embedder_slow, :timeout}
   defp embedder_problem(reason), do: {:embedder_unreachable, reason}
 
   defp safe_embed_ping do

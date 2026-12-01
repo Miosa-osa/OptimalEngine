@@ -61,8 +61,10 @@ defmodule OptimalEngine.Connectors.CredentialVault do
   def stored?(_config), do: false
 
   # The form connector ids take (`OptimalEngine.Connectors.Rows`); a tenant id
-  # is held to it too. No `/`, so a segment cannot address another secret.
-  @segment ~r/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/
+  # is held to it too. No `/`, so a segment cannot address another secret. `@`
+  # is in the form because a pull connector is registered per mailbox, under
+  # the mailbox's address (`pull:default:gmail:someone@example.com`).
+  @segment ~r/\A[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}\z/
 
   @doc """
   The KV path (under the mount) for a connector's credentials, or
