@@ -447,7 +447,12 @@ defmodule OptimalEngine.Retrieval.Search do
       end
       |> filter_memory_candidates(opts)
 
-    case Keyword.get(opts, :memory_search_mode, :hybrid) do
+    default_memory_mode =
+      if mode(opts) == :lexical and Keyword.get(opts, :type) != :memory,
+        do: :lexical,
+        else: :hybrid
+
+    case Keyword.get(opts, :memory_search_mode, default_memory_mode) do
       # The exact-phrase bonus is part of the score, so the order is the
       # score's order and not the order the SQL happened to return.
       value when value in [:lexical, "lexical"] ->

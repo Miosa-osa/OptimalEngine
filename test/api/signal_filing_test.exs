@@ -79,11 +79,7 @@ defmodule OptimalEngine.API.SignalFilingTest do
         ["filing-node-#{suffix}", ws]
       )
 
-    {:ok, _} =
-      Store.raw_query(
-        "INSERT INTO graph_edges (tenant_id, workspace_id, source_id, target_id, relation, weight) VALUES ('default', ?1, ?2, 'inbox', 'lives_in', 1.0)",
-        [ws, id]
-      )
+    assert lives_in(id, ws) == ["inbox"]
 
     on_exit(fn ->
       Store.raw_query("DELETE FROM nodes WHERE id = ?1", ["filing-node-#{suffix}"])

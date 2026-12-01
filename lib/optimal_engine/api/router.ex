@@ -1445,7 +1445,12 @@ defmodule OptimalEngine.API.Router do
   # `wait` seconds (default 60, at most 120); a store too large for that gets
   # 202 with the job, its status URL in `Location`. `wait=0` answers at once.
   get "/api/stores/audit" do
-    wait_s = conn |> query_param("wait", "60") |> parse_int(60) |> max(0) |> min(120)
+    wait_s =
+      conn
+      |> query_param("wait", "60")
+      |> OptimalEngine.API.IntParam.parse(60, partial: true)
+      |> max(0)
+      |> min(120)
     {:ok, job, _state} = OptimalEngine.StorageAudit.Jobs.start()
 
     case OptimalEngine.StorageAudit.Jobs.await(job.job_id, wait_s * 1_000) do

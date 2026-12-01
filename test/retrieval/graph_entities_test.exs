@@ -90,6 +90,14 @@ defmodule OptimalEngine.Retrieval.GraphEntitiesTest do
     use_embedder(fn _text -> @vector end)
     edge(ctx, "word#{t}", "Entity#{t}")
 
+    # Background contexts keep FTS5's IDF positive when the test database starts empty.
+    for n <- 2..3 do
+      insert_context(ctx.workspace, "#{t}-bg-#{n}", "optimal://nodes/ranking/#{t}/bg-#{n}", t,
+        title: "Unrelated #{n}",
+        content: "background document #{n} without the query term"
+      )
+    end
+
     :ok =
       Store.insert_context(%Context{
         id: "#{t}-1",
