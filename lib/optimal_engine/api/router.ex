@@ -51,6 +51,8 @@ defmodule OptimalEngine.API.Router do
   alias OptimalEngine.Retrieval.Ranking
   alias OptimalEngine.Retrieval.Receiver
   alias OptimalEngine.SafeAtom
+  alias OptimalEngine.Signals.DataClass, as: SignalDataClass
+  alias OptimalEngine.Signals.Provenance
   alias OptimalEngine.Auth.ApiKey
   alias OptimalEngine.Store
   alias OptimalEngine.Telemetry
@@ -2107,6 +2109,50 @@ defmodule OptimalEngine.API.Router do
   # "classification" is never read as a signal id.
   get("/api/signals/classification", do: OptimalEngine.API.ViabilityAPI.classification(conn))
 
+  # PUT /api/signals/:id/data-class — set a single signal's data class
+  # (public, internal, confidential, or restricted).
+  put "/api/signals/:id/data-class" do
+    body = conn.body_params || %{}
+    workspace = body["workspace"] || query_param(conn, "workspace", "default")
+    tenant = conn.assigns[:current_tenant] || "default"
+    data_class = Map.get(body, "data_class")
+
+    case SignalDataClass.check(data_class) do
+      {:error, :invalid_data_class} ->
+        send_resp(
+          conn,
+          400,
+          Jason.encode!(%{
+            error: "invalid_data_class",
+            allowed: SignalDataClass.valid_classes()
+          })
+        )
+
+      :ok ->
+        detail = signal_detail(id, workspace, tenant)
+        reader = Reader.scope(conn)
+
+        if detail && ReadScope.visible?(reader, workspace, "contexts", id, detail.uri || id) do
+          case SignalDataClass.set(id, data_class,
+                 tenant_id: tenant,
+                 workspace_id: workspace,
+                 actor: Actor.of(conn, body)
+               ) do
+            {:ok, updated} ->
+              json(conn, updated)
+
+            {:error, :not_found} ->
+              send_resp(conn, 404, Jason.encode!(%{error: "signal not found"}))
+
+            {:error, reason} ->
+              send_resp(conn, 500, Jason.encode!(%{error: inspect(reason)}))
+          end
+        else
+          send_resp(conn, 404, Jason.encode!(%{error: "signal not found"}))
+        end
+    end
+  end
+
   # GET /api/signals/:id — full signal granularity: chunks (4 scales),
   # entities (by type), classification, intent, clusters, wiki citations.
   # This is the "see everything the engine knows about this one data point"
@@ -2703,7 +2749,8 @@ defmodule OptimalEngine.API.Router do
         %{
           content: content,
           workspace_id: workspace_id,
-          tenant_id: Map.get(body, "tenant", OptimalEngine.Tenancy.Tenant.default_id())
+          tenant_id: Map.get(body, "tenant", OptimalEngine.Tenancy.Tenant.default_id()),
+          actor_id: Actor.of(conn, body)
         }
         |> maybe_put(:is_static, Map.get(body, "is_static"))
         |> maybe_put(:audience, Map.get(body, "audience"))
@@ -4076,6 +4123,8 @@ defmodule OptimalEngine.API.Router do
     case OptimalEngine.Pipeline.Intake.process(text, intake_opts) do
       {:ok, result} ->
         sig = result.signal
+        meta = (result[:context] && result.context.metadata) || %{}
+        prov = Provenance.from_metadata(meta)
 
         send_resp(
           conn,
@@ -4086,7 +4135,11 @@ defmodule OptimalEngine.API.Router do
             genre: sig.genre,
             type: sig.type,
             entities: sig.entities,
-            source_package_id: result[:source_package] && result.source_package.id
+            source_package_id: result[:source_package] && result.source_package.id,
+            data_class: SignalDataClass.of_metadata(meta),
+            author: prov.author,
+            created_by: prov.created_by,
+            updated_by: prov.updated_by
           })
         )
 
@@ -4710,7 +4763,7 @@ defmodule OptimalEngine.API.Router do
     # cross-origin request to the engine.
     |> put_resp_header(
       "access-control-allow-headers",
-      "content-type, authorization, x-api-key, api-key, x-workspace-id"
+      "content-type, authorization, x-api-key, api-key, x-workspace-id, x-optimal-actor"
     )
     |> put_resp_header("access-control-max-age", "86400")
     |> put_resp_header("x-api-version", "v1")
@@ -4765,6 +4818,8 @@ defmodule OptimalEngine.API.Router do
   end
 
   defp memory_to_map(mem) do
+    prov = Provenance.from_metadata(mem.metadata)
+
     %{
       id: mem.id,
       tenant_id: mem.tenant_id,
@@ -4781,6 +4836,9 @@ defmodule OptimalEngine.API.Router do
       citation_uri: mem.citation_uri,
       source_chunk_id: mem.source_chunk_id,
       audience: mem.audience,
+      author: prov.author,
+      created_by: prov.created_by,
+      updated_by: prov.updated_by,
       metadata: mem.metadata,
       created_at: mem.created_at,
       updated_at: mem.updated_at,
@@ -5300,7 +5358,7 @@ defmodule OptimalEngine.API.Router do
       send_resp(conn, 400, Jason.encode!(%{error: "content is required"}))
     else
       attrs =
-        %{content: content}
+        %{content: content, actor_id: Actor.of(conn, body)}
         |> maybe_put(:audience, Map.get(body, "audience"))
         |> maybe_put(:citation_uri, Map.get(body, "citation_uri"))
         |> maybe_put(:metadata, Map.get(body, "metadata"))
@@ -6307,8 +6365,11 @@ defmodule OptimalEngine.API.Router do
         l0,
         l1,
         modified_at,
-        architecture_id
+        architecture_id,
+        metadata_json
       ] = row
+
+      prov = Provenance.from_metadata(metadata_json)
 
       %{
         id: ctx_id,
@@ -6318,6 +6379,11 @@ defmodule OptimalEngine.API.Router do
         genre: genre,
         modified_at: modified_at,
         architecture_id: architecture_id,
+        data_class: SignalDataClass.of_metadata(metadata_json),
+        security_labels: SignalDataClass.security_labels_of(metadata_json),
+        author: prov.author,
+        created_by: prov.created_by,
+        updated_by: prov.updated_by,
         signal_dimensions: %{
           mode: mode,
           genre: genre,
@@ -6346,7 +6412,7 @@ defmodule OptimalEngine.API.Router do
       """
       SELECT id, uri, title, genre, mode, signal_type, format, structure, node,
              sn_ratio, content, l0_abstract, l1_overview, modified_at,
-             architecture_id
+             architecture_id, metadata
       FROM contexts
       WHERE id = ?1 AND workspace_id = ?2 AND tenant_id = ?3 LIMIT 1
       """,

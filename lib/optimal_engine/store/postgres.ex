@@ -84,8 +84,8 @@ defmodule OptimalEngine.Store.Postgres do
   # the writer names, the owner of the workspace id, or the one of the row it
   # replaces.
   @insert_context """
-  INSERT INTO contexts (#{@context_columns}, tenant_id)
-  VALUES (#{Enum.map_join(1..25, ", ", &"$#{&1}")})
+  INSERT INTO contexts (#{@context_columns}, tenant_id, created_by)
+  VALUES (#{Enum.map_join(1..26, ", ", &"$#{&1}")})
   """
 
   # The owner of a workspace id: its registered workspace's tenant, else the
@@ -323,7 +323,8 @@ defmodule OptimalEngine.Store.Postgres do
 
   defp write_context_row(txn, %Context{tenant_id: tenant_id} = context) do
     row = Context.to_row(context)
-    params = Enum.map(@context_fields, &Map.fetch!(row, &1)) ++ [tenant_id]
+    created_by = OptimalEngine.Signals.Provenance.from_metadata(context.metadata).created_by
+    params = Enum.map(@context_fields, &Map.fetch!(row, &1)) ++ [tenant_id, created_by]
 
     with {:ok, _} <- txn_native(txn, "DELETE FROM contexts WHERE id = $1", [row.id]),
          {:ok, _} <- txn_native(txn, @insert_context, params) do

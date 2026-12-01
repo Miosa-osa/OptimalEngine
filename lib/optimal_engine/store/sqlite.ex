@@ -1624,6 +1624,7 @@ defmodule OptimalEngine.Store.SQLite do
 
   defp insert_context_row(db, %Context{tenant_id: tenant_id} = ctx) do
     row = Context.to_row(ctx)
+    created_by = OptimalEngine.Signals.Provenance.from_metadata(ctx.metadata).created_by
 
     sql = """
     INSERT OR REPLACE INTO contexts (
@@ -1632,14 +1633,14 @@ defmodule OptimalEngine.Store.SQLite do
       mode, genre, signal_type, format, structure,
       node, sn_ratio, entities,
       created_at, modified_at, valid_from, valid_until, supersedes,
-      routed_to, metadata, workspace_id, tenant_id
+      routed_to, metadata, workspace_id, tenant_id, created_by
     ) VALUES (
       ?1, ?2, ?3, ?4, ?5,
       ?6, ?7, ?8,
       ?9, ?10, ?11, ?12, ?13,
       ?14, ?15, ?16,
       ?17, ?18, ?19, ?20, ?21,
-      ?22, ?23, ?24, ?25
+      ?22, ?23, ?24, ?25, ?26
     )
     """
 
@@ -1668,7 +1669,8 @@ defmodule OptimalEngine.Store.SQLite do
       row.routed_to,
       row.metadata,
       row.workspace_id,
-      tenant_id
+      tenant_id,
+      created_by
     ]
 
     result =

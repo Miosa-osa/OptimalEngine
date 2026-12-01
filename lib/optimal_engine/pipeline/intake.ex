@@ -103,8 +103,10 @@ defmodule OptimalEngine.Pipeline.Intake do
   alias OptimalEngine.Pipeline.Intake.Skeleton, as: Skeleton
   alias OptimalEngine.Pipeline.Router, as: Router
   alias OptimalEngine.Pipeline.SemanticProcessor, as: SemanticProcessor
+  alias OptimalEngine.API.Actor
   alias OptimalEngine.Signal
   alias OptimalEngine.Signal.{ModeDetector, TextHead, TimeLimit}
+  alias OptimalEngine.Signals.Provenance
   alias OptimalEngine.Store
   alias OptimalEngine.Store.ContextTenant
   alias OptimalEngine.Routing
@@ -776,12 +778,9 @@ defmodule OptimalEngine.Pipeline.Intake do
       # The document names its source package and carries its labels from the
       # first write: nothing else on the row says what class it is, and
       # replication reads it before any ledger entry exists. A repaired
-      # context keeps the record of the repair.
-      metadata:
-        SecurityLabels.put(
-          Map.put(preserved_metadata(signal.id), "source_package_id", source_package.id),
-          source_package.security_labels
-        )
+      # context keeps the record of the repair, and re-ingesting an existing
+      # signal preserves its original author while updating `updated_by`.
+      metadata: context_metadata(signal.id, source_package, scope)
     }
 
     case Store.insert_context(context, fence_opts(opts)) do
@@ -801,14 +800,36 @@ defmodule OptimalEngine.Pipeline.Intake do
     end
   end
 
+  defp context_metadata(signal_id, source_package, scope) do
+    actor = scope.actor || source_package.created_by || Actor.local_operator()
+    preserved = preserved_metadata(signal_id)
+
+    base =
+      preserved
+      |> Map.put("source_package_id", source_package.id)
+      |> then(fn meta ->
+        if Map.has_key?(preserved, "created_by") or Map.has_key?(preserved, "author") do
+          Provenance.stamp_update(meta, actor)
+        else
+          Provenance.stamp_create(meta, actor)
+        end
+      end)
+
+    SecurityLabels.put(base, source_package.security_labels)
+  end
+
   # A context repaired by `OptimalEngine.UriRepair` records where it was in
-  # `metadata.uri_repair`; writing it again must not erase that record.
+  # `metadata.uri_repair`, and a re-ingested signal keeps its original author;
+  # writing it again must not erase those records.
   defp preserved_metadata(id) do
     case Store.raw_query("SELECT metadata FROM contexts WHERE id = ?1", [id]) do
       {:ok, [[json]]} when is_binary(json) ->
         case Jason.decode(json) do
-          {:ok, %{"uri_repair" => repair}} -> %{"uri_repair" => repair}
-          _ -> %{}
+          {:ok, %{} = existing} ->
+            Map.take(existing, ["uri_repair", "author", "created_by"])
+
+          _ ->
+            %{}
         end
 
       _ ->

@@ -941,7 +941,8 @@ defmodule OptimalEngine.CorpusOrganizer do
       UPDATE contexts SET metadata = json_set(
         COALESCE(metadata, '{}'), '$.routing_review.state', 'accepted',
         '$.routing_review.reviewed_at', datetime('now'),
-        '$.routing_review.reviewed_by', ?3
+        '$.routing_review.reviewed_by', ?3,
+        '$.updated_by', ?3
       ) WHERE id = ?1 AND tenant_id = ?2
       """,
       [context_id, tenant_id, reviewed_by]

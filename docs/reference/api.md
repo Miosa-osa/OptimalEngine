@@ -28,7 +28,7 @@ A key without a `"*"` label grant is also not shown rows above the Engine's ceil
 The recommended grants for a machine key are `{"allowed_security_labels": ["public", "internal", "confidential"], "allowed_partitions": []}`.
 `docs/guides/replication.md` has the rule and the routes it does not cover yet.
 
-Routes: 319
+Routes: 320
 
 | Method | Path | Router | Grant | Workspace |
 | --- | --- | --- | --- | --- |
@@ -245,6 +245,7 @@ Routes: 319
 | POST | `/api/sessions/commit` | Router | write | workspace |
 | GET, POST | `/api/signal-events` | Router | GET: read; POST: write | workspace |
 | GET | `/api/signals/:id` | Router | read | workspace |
+| PUT | `/api/signals/:id/data-class` | Router | write | workspace |
 | POST | `/api/signals/check` | Router | write | workspace |
 | GET | `/api/signals/classification` | Router | read | workspace |
 | GET | `/api/stats` | Router | read | workspace |

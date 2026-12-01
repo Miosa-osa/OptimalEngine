@@ -23,6 +23,10 @@ defmodule OptimalEngine.API.ReadAPI do
 
   import Plug.Conn
 
+  alias OptimalEngine.API.Reader
+  alias OptimalEngine.ReadScope
+  alias OptimalEngine.Signals.DataClass, as: SignalDataClass
+  alias OptimalEngine.Signals.Provenance
   alias OptimalEngine.Store
 
   @tiers ~w(l0 l1 full)
@@ -34,10 +38,17 @@ defmodule OptimalEngine.API.ReadAPI do
     tier = q["tier"] || "l1"
 
     cond do
-      tier not in @tiers -> error(conn, 400, "invalid_tier")
-      present?(q["uri"]) -> respond(conn, lookup("uri", q["uri"], workspace_id), tier)
-      present?(q["id"]) -> respond(conn, lookup("id", q["id"], workspace_id), tier)
-      true -> error(conn, 400, "uri_or_id_required")
+      tier not in @tiers ->
+        error(conn, 400, "invalid_tier")
+
+      present?(q["uri"]) ->
+        respond(conn, lookup("uri", q["uri"], workspace_id), workspace_id, tier)
+
+      present?(q["id"]) ->
+        respond(conn, lookup("id", q["id"], workspace_id), workspace_id, tier)
+
+      true ->
+        error(conn, 400, "uri_or_id_required")
     end
   end
 
@@ -45,7 +56,7 @@ defmodule OptimalEngine.API.ReadAPI do
     Store.raw_query(
       """
       SELECT id, uri, title, node, genre, signal_type, sn_ratio, modified_at,
-             l0_abstract, l1_overview, content
+             l0_abstract, l1_overview, content, metadata
       FROM contexts
       WHERE #{column} = ?1 AND workspace_id = ?2
       ORDER BY (archived_at IS NOT NULL), (created_at IS NULL), created_at, id
@@ -55,27 +66,39 @@ defmodule OptimalEngine.API.ReadAPI do
     )
   end
 
-  defp respond(conn, {:ok, [row]}, tier) do
-    [id, uri, title, node, genre, type, sn_ratio, modified_at, l0, l1, content] = row
-    {served, text} = at_tier(tier, %{"l0" => l0, "l1" => l1, "full" => content})
+  defp respond(conn, {:ok, [row]}, workspace_id, tier) do
+    [id, uri, title, node, genre, type, sn_ratio, modified_at, l0, l1, content, metadata_json] = row
+    reader = Reader.scope(conn)
 
-    json(conn, 200, %{
-      id: id,
-      uri: uri,
-      title: title,
-      node: node,
-      genre: genre,
-      type: type,
-      sn_ratio: sn_ratio,
-      modified_at: modified_at,
-      tier: tier,
-      served_tier: served,
-      text: text
-    })
+    if ReadScope.visible?(reader, workspace_id, "contexts", id, uri || id) do
+      {served, text} = at_tier(tier, %{"l0" => l0, "l1" => l1, "full" => content})
+      prov = Provenance.from_metadata(metadata_json)
+
+      json(conn, 200, %{
+        id: id,
+        uri: uri,
+        title: title,
+        node: node,
+        genre: genre,
+        type: type,
+        sn_ratio: sn_ratio,
+        modified_at: modified_at,
+        data_class: SignalDataClass.of_metadata(metadata_json),
+        security_labels: SignalDataClass.security_labels_of(metadata_json),
+        author: prov.author,
+        created_by: prov.created_by,
+        updated_by: prov.updated_by,
+        tier: tier,
+        served_tier: served,
+        text: text
+      })
+    else
+      error(conn, 404, "not_found")
+    end
   end
 
-  defp respond(conn, {:ok, []}, _tier), do: error(conn, 404, "not_found")
-  defp respond(conn, {:error, reason}, _tier), do: error(conn, 500, inspect(reason))
+  defp respond(conn, {:ok, []}, _workspace_id, _tier), do: error(conn, 404, "not_found")
+  defp respond(conn, {:error, reason}, _workspace_id, _tier), do: error(conn, 500, inspect(reason))
 
   # The requested tier, or the next fuller one when it is empty.
   defp at_tier(tier, texts) do
