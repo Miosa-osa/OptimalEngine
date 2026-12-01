@@ -220,13 +220,21 @@ defmodule OptimalEngine.Pipeline.Intake do
 
   def classify(raw_text, opts) when is_binary(raw_text), do: classify_text(raw_text, raw_text, opts)
 
+  defp normalize_genre_opt(genre) when is_binary(genre) do
+    trimmed = String.trim(genre)
+    if trimmed == "", do: nil, else: trimmed
+  end
+
+  defp normalize_genre_opt(_genre), do: nil
+
   # Classifies `raw_text`, the head of `whole` or all of it: Mode reads
   # `whole`, and the signal carries it.
   defp classify_text(raw_text, whole, opts) do
     # Merge explicit entities into known entities for extraction
     extra_entities = Keyword.get(opts, :entities, [])
     all_known = Enum.uniq(Keyword.get(opts, :known_entities, []) ++ extra_entities)
-    genre = Keyword.get(opts, :genre)
+    genre = normalize_genre_opt(Keyword.get(opts, :genre))
+    title = Keyword.get(opts, :title)
 
     # Intake always produces a signal unless the caller explicitly forces another type.
     # Without this, content with an empty path is classified as :resource and loses
@@ -238,6 +246,7 @@ defmodule OptimalEngine.Pipeline.Intake do
       known_entities: all_known,
       type: forced_type,
       genre: genre,
+      title: title,
       whole_text: whole
     ]
 

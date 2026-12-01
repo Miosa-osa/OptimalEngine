@@ -1310,7 +1310,12 @@ defmodule OptimalEngine.API.Router do
 
         if key_covers_workspace?(conn.assigns[:current_api_key], workspace) do
           {:ok, checks} = HealthDiagnostics.run(workspace_id: workspace)
-          json(conn, %{health: format_health(checks), release: OptimalEngine.Version.info()})
+
+          json(conn, %{
+            health: format_health(checks),
+            authority_mode: authority_mode(conn),
+            release: OptimalEngine.Version.info()
+          })
         else
           send_resp(conn, 400, Jason.encode!(%{error: "workspace_required"}))
         end
@@ -1326,6 +1331,7 @@ defmodule OptimalEngine.API.Router do
             status: if(live?, do: Health.status_of(report), else: :down),
             live: live?,
             ok?: report.ok?,
+            authority_mode: authority_mode(conn),
             release: OptimalEngine.Version.info(),
             degraded: report.degraded,
             warnings: Health.warnings(report)
@@ -1350,6 +1356,7 @@ defmodule OptimalEngine.API.Router do
       %{
         status: Health.status_of(report),
         ok?: report.ok?,
+        authority_mode: authority_mode(conn),
         degraded: report.degraded,
         warnings: Health.warnings(report),
         api_version: "v1",
@@ -1357,6 +1364,15 @@ defmodule OptimalEngine.API.Router do
       }
       |> with_checks(conn, report)
     )
+  end
+
+  defp authority_mode(conn) do
+    tenant_id = conn.assigns[:current_tenant] || "default"
+    OptimalEngine.Authority.Settings.mode(tenant_id)
+  rescue
+    _ -> "unknown"
+  catch
+    :exit, _ -> "unknown"
   end
 
   # The checks' details (a store error's message, the interface an open API

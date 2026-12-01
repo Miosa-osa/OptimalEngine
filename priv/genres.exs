@@ -1594,6 +1594,20 @@
     ]
   },
   %{
+    mode: "mixed",
+    category: "technical",
+    genre: "readme",
+    signal_type: "inform",
+    purpose: "Project orientation document enabling a new developer or agent to understand and run the project without external help.",
+    sections: [
+      %{name: "Overview", required: true},
+      %{name: "Installation", required: true},
+      %{name: "Usage", required: true},
+      %{name: "Getting Started", required: false},
+      %{name: "Contributing", required: false}
+    ]
+  },
+  %{
     mode: "linguistic",
     category: "legal",
     genre: "regulatory-submission",
