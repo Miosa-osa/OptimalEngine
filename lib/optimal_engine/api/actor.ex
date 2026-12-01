@@ -21,19 +21,21 @@ defmodule OptimalEngine.API.Actor do
   def of(conn) do
     case conn.assigns[:current_principal_id] do
       id when is_binary(id) and id != "" -> id
-      _ -> local_operator()
+      _ -> header_actor(conn) || local_operator()
     end
   end
 
   @doc """
   The acting principal for the request. Keyed requests always resolve to the
-  key's principal; anonymous local requests may name an actor in `body`.
+  key's principal; anonymous local requests may name an actor in `body`
+  (`actor_id`, `author`, `created_by`, `updated_by`) or the `x-optimal-actor`
+  header.
   """
   @spec of(Plug.Conn.t(), map() | nil) :: String.t()
   def of(conn, body) do
     case conn.assigns[:current_principal_id] do
       id when is_binary(id) and id != "" -> id
-      _ -> body_actor(body) || local_operator()
+      _ -> body_actor(body) || header_actor(conn) || local_operator()
     end
   end
 
@@ -81,6 +83,35 @@ defmodule OptimalEngine.API.Actor do
       end
   end
 
-  defp body_actor(%{"actor_id" => actor}) when is_binary(actor) and actor != "", do: actor
+  @body_actor_fields ~w(actor_id author created_by updated_by)
+
+  defp body_actor(%{} = body) do
+    Enum.find_value(@body_actor_fields, fn field ->
+      case Map.get(body, field) do
+        actor when is_binary(actor) ->
+          case String.trim(actor) do
+            "" -> nil
+            trimmed -> trimmed
+          end
+
+        _ ->
+          nil
+      end
+    end)
+  end
+
   defp body_actor(_body), do: nil
+
+  defp header_actor(%Plug.Conn{} = conn) do
+    case Plug.Conn.get_req_header(conn, "x-optimal-actor") do
+      [actor | _] when is_binary(actor) ->
+        case String.trim(actor) do
+          "" -> nil
+          trimmed -> trimmed
+        end
+
+      _ ->
+        nil
+    end
+  end
 end

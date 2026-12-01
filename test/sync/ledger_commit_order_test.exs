@@ -114,6 +114,7 @@ defmodule OptimalEngine.Sync.LedgerCommitOrderTest do
       "#{ctx.tenant}:org",
       ctx.ws,
       replica,
+      nil,
       "contexts",
       entity_id,
       "create",

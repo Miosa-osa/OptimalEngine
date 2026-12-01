@@ -48,6 +48,7 @@ defmodule OptimalEngine.Memory.Versioned do
   alias OptimalEngine.Memory.Versioned.Store, as: VStore
   alias OptimalEngine.Memory.Surfacer
   alias OptimalEngine.MemoryCore.SecurityLabels
+  alias OptimalEngine.Signals.Provenance
   alias OptimalEngine.Tenancy.Tenant
   alias OptimalEngine.Workspace
   alias OptimalEngine.Storage.Qdrant.{Projection, Removals}
@@ -451,7 +452,10 @@ defmodule OptimalEngine.Memory.Versioned do
       citation_uri: Map.get(attrs, :citation_uri),
       source_chunk_id: Map.get(attrs, :source_chunk_id),
       audience: audience,
-      metadata: labelled_metadata(Map.get(attrs, :metadata, %{}), Map.get(attrs, :security_labels)),
+      metadata:
+        Map.get(attrs, :metadata, %{})
+        |> labelled_metadata(Map.get(attrs, :security_labels))
+        |> stamp_create_actor(attrs),
       content_hash: content_hash
     }
 
@@ -525,11 +529,38 @@ defmodule OptimalEngine.Memory.Versioned do
     do: metadata |> SecurityLabels.metadata_map() |> Map.get("security_labels")
 
   # A new version is at least as classified as the one it replaces, whatever
-  # metadata the caller gives it.
+  # metadata the caller gives it, and keeps the original author while recording
+  # who wrote the new version in `updated_by`.
   defp updated_metadata(old, attrs) do
+    old_prov = Provenance.from_metadata(old.metadata)
+    actor = actor_from_attrs(attrs)
+
     attrs
     |> Map.get(:metadata, old.metadata)
     |> labelled_metadata(SecurityLabels.merge(labels_of(old), attrs[:security_labels]))
+    |> then(fn meta ->
+      if actor || old_prov.author || old_prov.created_by do
+        Provenance.stamp_update(meta, actor,
+          fallback_author: old_prov.created_by || old_prov.author
+        )
+      else
+        meta
+      end
+    end)
+  end
+
+  defp stamp_create_actor(metadata, attrs) do
+    case actor_from_attrs(attrs) do
+      nil -> metadata
+      actor -> Provenance.stamp_create(metadata, actor)
+    end
+  end
+
+  defp actor_from_attrs(attrs) do
+    Provenance.normalize_actor(
+      Map.get(attrs, :actor_id) || Map.get(attrs, :updated_by) || Map.get(attrs, :created_by) ||
+        Map.get(attrs, :author)
+    )
   end
 
   defp notify_surfacer(%__MODULE__{workspace_id: ws_id, id: mem_id, metadata: meta}) do

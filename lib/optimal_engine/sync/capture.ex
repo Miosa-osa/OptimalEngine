@@ -38,6 +38,7 @@ defmodule OptimalEngine.Sync.Capture do
   gate reads changes to or from one.
   """
 
+  alias OptimalEngine.Signals.Provenance
   alias OptimalEngine.Store
   alias OptimalEngine.Sync.Lineage
   alias OptimalEngine.Sync.Postgres, as: PgCapture
@@ -535,9 +536,9 @@ defmodule OptimalEngine.Sync.Capture do
 
   @ledger_insert """
   INSERT OR IGNORE INTO sync_mutations
-    (id, tenant_id, organization_id, workspace_id, device_id, entity_type, entity_id, operation,
-     payload, payload_hash, idempotency_key, occurred_at)
-  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+    (id, tenant_id, organization_id, workspace_id, device_id, actor_id, entity_type, entity_id,
+     operation, payload, payload_hash, idempotency_key, occurred_at)
+  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
   """
 
   # The ledger rows of captured changes, and the captured rows gone, in one
@@ -564,7 +565,9 @@ defmodule OptimalEngine.Sync.Capture do
          [seq, table, op, workspace_id, key, row, blobs, occurred_at, tenant_id, org_id],
          replica_id
        ) do
-    payload = Jason.encode!(%{"row" => Jason.decode!(row), "blobs" => decode_blobs(blobs)})
+    decoded_row = Jason.decode!(row)
+    payload = Jason.encode!(%{"row" => decoded_row, "blobs" => decode_blobs(blobs)})
+    actor_id = Provenance.actor_from_row(decoded_row)
 
     [
       "mut_" <> replica_id <> "_" <> Integer.to_string(seq),
@@ -572,6 +575,7 @@ defmodule OptimalEngine.Sync.Capture do
       org_id,
       workspace_id,
       replica_id,
+      actor_id,
       table,
       key || "row:#{seq}",
       op,

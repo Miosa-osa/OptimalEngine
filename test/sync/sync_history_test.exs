@@ -18,7 +18,7 @@ defmodule OptimalEngine.SyncHistoryTest do
   alias OptimalEngine.Tenancy.Tenant
 
   @run_keys ~w(id peer_id peer_label started_at finished_at status pulled pushed conflicts gated message)
-  @ledger_keys ~w(sequence table entity_id op device_id origin origin_label occurred_at recorded_at)
+  @ledger_keys ~w(sequence table entity_id op device_id actor_id origin origin_label occurred_at recorded_at)
 
   setup do
     n = System.unique_integer([:positive])

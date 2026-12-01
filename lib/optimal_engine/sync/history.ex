@@ -30,6 +30,7 @@ defmodule OptimalEngine.Sync.History do
   require Logger
 
   alias OptimalEngine.ReadScope
+  alias OptimalEngine.Signals.Provenance
   alias OptimalEngine.Store
   alias OptimalEngine.Sync
 
@@ -196,8 +197,8 @@ defmodule OptimalEngine.Sync.History do
     {:ok, rows} =
       Store.raw_query(
         """
-        SELECT m.sequence, m.entity_type, m.entity_id, m.operation, m.device_id, m.occurred_at,
-               m.recorded_at, m.payload
+        SELECT m.sequence, m.entity_type, m.entity_id, m.operation, m.device_id, m.actor_id,
+               m.occurred_at, m.recorded_at, m.payload
         FROM sync_mutations m
         WHERE m.tenant_id = ?1 AND m.workspace_id = ?2 AND #{Sync.change_row_sql("m")}#{where}
         ORDER BY m.sequence DESC LIMIT ?#{length(params) + 1}
@@ -228,6 +229,7 @@ defmodule OptimalEngine.Sync.History do
           entity_id: mutation.entity_id,
           op: op(mutation.operation),
           device_id: mutation.device_id,
+          actor_id: mutation.actor_id,
           origin: origin,
           origin_label: origin_label,
           occurred_at: iso(mutation.occurred_at),
@@ -246,16 +248,29 @@ defmodule OptimalEngine.Sync.History do
     %{data: data, next_cursor: cursor, withheld: withheld}
   end
 
-  defp to_mutation([sequence, table, entity_id, operation, device, occurred, recorded, payload]) do
+  defp to_mutation([
+         sequence,
+         table,
+         entity_id,
+         operation,
+         device,
+         actor_id,
+         occurred,
+         recorded,
+         payload
+       ]) do
+    decoded = decode_payload(payload)
+
     %{
       sequence: sequence,
       entity_type: table,
       entity_id: entity_id,
       operation: operation,
       device_id: device,
+      actor_id: Provenance.normalize_actor(actor_id) || Provenance.actor_from_payload(decoded),
       occurred_at: occurred,
       recorded_at: recorded,
-      payload: decode_payload(payload)
+      payload: decoded
     }
   end
 

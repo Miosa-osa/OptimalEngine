@@ -219,13 +219,98 @@ defmodule OptimalEngine.Sync.Gate do
 
   @doc "True when the mutation must stay on this Engine."
   @spec hold?(t(), map()) :: boolean()
-  def hold?(%__MODULE__{mode: :class, rank: rank}, _mutation) when rank >= @restricted, do: false
+  def hold?(%__MODULE__{mode: :class, rank: rank} = gate, mutation) when rank >= @restricted,
+    do: signal_restricted?(gate, mutation)
 
   def hold?(%__MODULE__{mode: :class, rank: gate_rank} = gate, mutation) do
     case mutation_rank(gate, mutation) do
       nil -> false
       rank -> rank > gate_rank
     end
+  end
+
+  # A signal explicitly flagged `data_class == "restricted"` (and the source
+  # package / derived rows attached to it) never leaves this Engine, even when
+  # the serving or peer ceiling is raised to `restricted`.
+  @signal_derived_tables ~w(chunks vectors entities decisions signal_events open_loops
+                            observations entity_mentions entity_aliases entity_identifiers
+                            claims graph_edges edges training_examples)
+
+  defp signal_restricted?(gate, mutation) do
+    table = mutation["entity_type"]
+    row = mutation_row(mutation)
+
+    cond do
+      table == "contexts" ->
+        row_data_class_restricted?(row) or
+          current_context_restricted?(gate, mutation["entity_id"] || row["id"])
+
+      table == "source_packages" ->
+        row_data_class_restricted?(row) or
+          current_source_package_restricted?(gate, mutation["entity_id"] || row["id"])
+
+      table in @signal_derived_tables ->
+        derived_signal_restricted?(gate, table, row)
+
+      true ->
+        false
+    end
+  end
+
+  defp row_data_class_restricted?(row) when is_map(row) do
+    case SecurityLabels.metadata_map(row["metadata"]) do
+      %{"data_class" => class} when is_binary(class) ->
+        String.downcase(String.trim(class)) == "restricted"
+
+      _ ->
+        false
+    end
+  end
+
+  defp row_data_class_restricted?(_other), do: false
+
+  defp current_context_restricted?(gate, id) when is_binary(id) and id != "" do
+    memoized(gate, {:signal_restricted_ctx, id}, fn ->
+      case query!("SELECT metadata FROM contexts WHERE id = ?1 ORDER BY id LIMIT 1", [id]) do
+        [[meta_json]] ->
+          meta = SecurityLabels.metadata_map(meta_json)
+
+          row_data_class_restricted?(%{"metadata" => meta}) or
+            current_source_package_restricted?(gate, meta["source_package_id"])
+
+        _ ->
+          false
+      end
+    end)
+  end
+
+  defp current_context_restricted?(_gate, _id), do: false
+
+  defp current_source_package_restricted?(gate, id) when is_binary(id) and id != "" do
+    memoized(gate, {:signal_restricted_sp, id}, fn ->
+      case query!("SELECT metadata FROM source_packages WHERE id = ?1 ORDER BY id LIMIT 1", [id]) do
+        [[meta_json]] -> row_data_class_restricted?(%{"metadata" => meta_json})
+        _ -> false
+      end
+    end)
+  end
+
+  defp current_source_package_restricted?(_gate, _id), do: false
+
+  defp derived_signal_restricted?(gate, table, row) do
+    ctx_ids =
+      [
+        row["signal_id"],
+        row["context_id"],
+        row["source_context_id"],
+        if(table in ["graph_edges", "edges"], do: row["source_id"]),
+        if(table in ["graph_edges", "edges"], do: row["target_id"]),
+        if(table == "observations", do: row["source"])
+      ]
+      |> Enum.filter(&(is_binary(&1) and &1 != ""))
+
+    Enum.any?(ctx_ids, &current_context_restricted?(gate, &1)) or
+      current_source_package_restricted?(gate, row["source_package_id"])
   end
 
   @doc """
@@ -1534,7 +1619,7 @@ defmodule OptimalEngine.Sync.Gate do
       columns = Lineage.columns(spec)
 
       sql =
-        "SELECT #{Enum.map_join(columns, ", ", &quote_name/1)} FROM #{quote_name(table)} WHERE #{quote_name(key)} = ?1 LIMIT 1"
+        "SELECT #{Enum.map_join(columns, ", ", &quote_name/1)} FROM #{quote_name(table)} WHERE #{quote_name(key)} = ?1 ORDER BY #{quote_name(key)} LIMIT 1"
 
       case query!(sql, [id]) do
         [values | _] -> columns |> Enum.zip(values) |> Map.new()
