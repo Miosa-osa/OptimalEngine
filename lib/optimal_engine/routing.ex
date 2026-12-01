@@ -3,7 +3,8 @@ defmodule OptimalEngine.Routing do
   Loads and parses topology configuration from YAML files.
 
   Two YAML files are consumed:
-  - `.system/config.yaml` — paths, node mapping, tiers, half-lives, routing rules
+  - `.system/config.yaml` - paths, node mapping, tiers, half-lives, genre
+    weights, routing rules
   - `topology.yaml` — full entity/endpoint/agent definitions with genre competence
 
   This module is stateless — call `load!/0` at startup and pass the result around,
@@ -11,6 +12,15 @@ defmodule OptimalEngine.Routing do
   """
 
   require Logger
+
+  # Bulk activity records (a connector's daily digest of messages, contacts
+  # and runs, ingested as genre "log") match a content question by the names,
+  # counts and links they repeat. In search their full-text relevance is
+  # weighed at a third, so a log needs three times a document's text match to
+  # rank above it; one that is the only match still ranks. `genre_weights` in
+  # config.yaml sets any genre's weight (1.0 when unnamed) over this default.
+  @default_genre_weights %{"log" => 1 / 3}
+  @max_genre_weight 10.0
 
   @type node_entry :: %{
           id: String.t(),
@@ -40,6 +50,7 @@ defmodule OptimalEngine.Routing do
           cache_path: String.t(),
           nodes: %{String.t() => node_entry()},
           half_lives: %{String.t() => non_neg_integer()},
+          genre_weights: %{String.t() => float()},
           routing_rules: [routing_rule()],
           endpoints: %{String.t() => endpoint()},
           tier_budgets: %{String.t() => non_neg_integer() | nil}
@@ -65,6 +76,7 @@ defmodule OptimalEngine.Routing do
         cache_path: cache,
         nodes: parse_nodes(config),
         half_lives: parse_half_lives(config),
+        genre_weights: parse_genre_weights(config),
         routing_rules: parse_routing_rules(full),
         endpoints: parse_endpoints(full),
         tier_budgets: parse_tiers(config)
@@ -88,6 +100,23 @@ defmodule OptimalEngine.Routing do
   def half_life_for(topology, genre) when is_binary(genre) do
     Map.get(topology.half_lives, genre, Map.get(topology.half_lives, "default", 720))
   end
+
+  @doc """
+  The weight search multiplies a genre's full-text relevance by: the
+  topology's `genre_weights`, over the Engine's default (a log weighs a
+  third); 1.0 for a genre neither names. A topology without weights (one
+  built by hand) takes the defaults.
+  """
+  @spec genre_weight_for(map(), String.t()) :: float()
+  def genre_weight_for(topology, genre) when is_binary(genre) do
+    topology
+    |> Map.get(:genre_weights, @default_genre_weights)
+    |> Map.get(genre, 1.0)
+  end
+
+  @doc "The Engine's default genre weights (`genre_weight_for/2`)."
+  @spec default_genre_weights() :: %{String.t() => float()}
+  def default_genre_weights, do: @default_genre_weights
 
   @doc "Returns the endpoint profile for a receiver ID, or nil."
   @spec endpoint_for(t(), String.t()) :: endpoint() | nil
@@ -150,6 +179,24 @@ defmodule OptimalEngine.Routing do
   defp parse_half_lives(config) do
     Map.get(config, "half_lives", %{})
     |> Enum.into(%{}, fn {k, v} -> {to_string(k), v} end)
+  end
+
+  # A weight is a number from 0 to 10; anything else is left out, and the
+  # default stands for that genre.
+  defp parse_genre_weights(config) do
+    configured =
+      case Map.get(config, "genre_weights") do
+        weights when is_map(weights) ->
+          for {genre, weight} <- weights,
+              is_number(weight) and weight >= 0 and weight <= @max_genre_weight,
+              into: %{},
+              do: {to_string(genre), weight * 1.0}
+
+        _ ->
+          %{}
+      end
+
+    Map.merge(@default_genre_weights, configured)
   end
 
   defp parse_routing_rules(full) do

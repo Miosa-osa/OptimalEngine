@@ -285,7 +285,10 @@ defmodule OptimalEngine.Graph do
 
     if is_binary(id) do
       node = struct_or_map_get(context, :node)
-      entities = struct_or_map_get(context, :entities) || []
+
+      entities =
+        OptimalEngine.Pipeline.EntityFilter.filter(struct_or_map_get(context, :entities) || [])
+
       routed_to = struct_or_map_get(context, :routed_to) || []
       supersedes = struct_or_map_get(context, :supersedes)
 
@@ -638,8 +641,7 @@ defmodule OptimalEngine.Graph do
 
   defp claim_edges(claim_id, entities) do
     entities
-    |> Enum.filter(&(is_binary(&1) and &1 != ""))
-    |> Enum.uniq()
+    |> OptimalEngine.Pipeline.EntityFilter.filter()
     |> Enum.map(&{claim_id, &1, "about", 1.0})
   end
 
@@ -661,13 +663,13 @@ defmodule OptimalEngine.Graph do
 
   defp semantic_edges(context) do
     id = struct_or_map_get(context, :id)
-    entities = struct_or_map_get(context, :entities) || []
+
+    entities =
+      OptimalEngine.Pipeline.EntityFilter.filter(struct_or_map_get(context, :entities) || [])
 
     if is_binary(id) do
       mentions =
         entities
-        |> Enum.filter(&(is_binary(&1) and &1 != ""))
-        |> Enum.uniq()
         |> Enum.map(&{id, &1, "mentions", 1.0})
 
       pairs =
@@ -937,13 +939,18 @@ defmodule OptimalEngine.Graph do
     end
   end
 
-  # Unordered distinct pairs of entities (for co_occurs edges). Filters blanks
-  # and self-pairs; returns each pair once as {a, b}.
+  # Cap pairwise co-occurrence fan-out so long documents mentioning dozens of
+  # entities don't generate thousands of O(E²) edge writes inside a single
+  # insert_context transaction (25 entities => at most 300 unordered pairs).
+  @max_co_occurrence_entities 25
+
+  # Unordered distinct pairs of entities (for co_occurs edges). Filters blanks,
+  # stop words, and self-pairs; returns each pair once as {a, b}.
   defp co_occurrence_pairs(entities) do
     clean =
       entities
-      |> Enum.filter(&(is_binary(&1) and &1 != ""))
-      |> Enum.uniq()
+      |> OptimalEngine.Pipeline.EntityFilter.filter()
+      |> Enum.take(@max_co_occurrence_entities)
 
     for {a, i} <- Enum.with_index(clean),
         {b, j} <- Enum.with_index(clean),

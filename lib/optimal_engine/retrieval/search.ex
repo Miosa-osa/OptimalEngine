@@ -4,12 +4,15 @@ defmodule OptimalEngine.Retrieval.Search do
 
   ## Scoring formula
 
-      final_score = bm25_score * temporal_factor * sn_ratio_boost
+      final_score = bm25_score * temporal_factor * sn_ratio_boost * genre_weight
 
   Where:
   - `bm25_score`       — native SQLite FTS5 BM25 rank (negated, lower is better in SQLite)
   - `temporal_factor`  — exponential decay based on age and genre half-life
   - `sn_ratio_boost`   — linear boost from signal quality (0.0–1.0)
+  - `genre_weight`     - the genre's weight (`OptimalEngine.Routing.genre_weight_for/2`):
+    a bulk activity log (genre `log`) weighs a third, every other genre 1.0
+    unless `genre_weights` in config.yaml says otherwise
 
   Each result carries a `score` field on the Context struct.
 
@@ -70,6 +73,19 @@ defmodule OptimalEngine.Retrieval.Search do
   length of the query), and a `[:optimal_engine, :search, :failed]` telemetry
   event counts it. The exception text is never part of the answer.
 
+  ## Concurrency
+
+  A search runs in the process that asks for it, so searches run side by side:
+  a search held up by a slow embedder or a large workspace holds up no other
+  search. The search process (`start_link/1`) keeps what every search shares:
+  the routing topology, read once at boot, and the embedder's health. The
+  health answer is cached in the process that asks for it
+  (`OptimalEngine.Embed.Text.healthy?/0`), so searches ask it of the search
+  process, where it lasts its window, instead of probing the embedder from
+  every request's short-lived process. A query embedding that fails is
+  reported to the search process, so the searches after it skip the vector hop
+  for the health window.
+
   ## Backward compatibility
 
   `search/2` returns `{:ok, [%Context{}]}`. Each context has a `.signal` field
@@ -107,6 +123,10 @@ defmodule OptimalEngine.Retrieval.Search do
     a an and are as at be by do does for from how i in is it of on or that
     the this to was what when where which who why with
   ])
+  @topology_key {__MODULE__, :topology}
+  # Longer than any health probe (`OptimalEngine.Embed.Text` waits at most two
+  # seconds for one), so a search waits for a probe that is under way.
+  @health_call_timeout 5_000
 
   # ---------------------------------------------------------------------------
   # Client API
@@ -143,10 +163,22 @@ defmodule OptimalEngine.Retrieval.Search do
   """
   @spec search(String.t(), keyword()) :: {:ok, [Context.t()]} | {:error, term()}
   def search(query, opts \\ []) when is_binary(query) do
-    # Longer than one Store call, so a search that finds the Store busy
-    # returns its own `{:error, :busy}` before this call gives up.
-    GenServer.call(__MODULE__, {:search, query, opts}, Store.call_timeout() + 5_000)
+    run_search(query, opts, topology())
+  rescue
+    # A request that raises fails that request and is reported under an opaque
+    # id, never with the exception text (it can carry SQL or values from the
+    # data); the log has the stack trace under that id.
+    error ->
+      ref =
+        SearchFailure.record(Exception.format(:error, error, __STACKTRACE__), %{
+          workspace_id: workspace_of(opts),
+          query_length: byte_size(query)
+        })
+
+      {:error, {:search_failed, ref}}
   catch
+    # A Store that does not answer in time (a long write, or the Engine
+    # warming up after boot) fails this search as busy.
     :exit, {:timeout, _} -> {:error, :busy}
   end
 
@@ -161,53 +193,94 @@ defmodule OptimalEngine.Retrieval.Search do
   # GenServer Callbacks
   # ---------------------------------------------------------------------------
 
+  # The search process runs no search (see "Concurrency" in the moduledoc): it
+  # reads the topology once and answers the embedder's health for every search.
   @impl true
   def init(_opts) do
-    topology =
-      case Routing.load() do
-        {:ok, t} -> t
-        {:error, _} -> %{half_lives: %{"default" => @default_half_life}}
-      end
-
-    {:ok, %{topology: topology}}
+    put_topology(load_topology())
+    {:ok, %{}}
   end
 
   @impl true
-  def handle_call({:search, query, opts}, _from, state) do
-    {:reply, run_search(query, opts, state), state}
-  rescue
-    # This process serves every tenant: one request that raises fails that
-    # request, not the process (and, past the restart intensity, the Engine).
-    #
-    # The caller is told an opaque id, never the exception text (it can carry
-    # SQL or values from the data); the log has the stack trace under that id.
-    error ->
-      ref =
-        SearchFailure.record(Exception.format(:error, error, __STACKTRACE__), %{
-          workspace_id: workspace_of(opts),
-          query_length: byte_size(query)
-        })
-
-      {:reply, {:error, {:search_failed, ref}}, state}
-  catch
-    # A Store that does not answer in time (a long write, or the Engine
-    # warming up after boot) fails this search, not the search process.
-    :exit, {:timeout, _} -> {:reply, {:error, :busy}, state}
+  def handle_call(:embedder_healthy?, _from, state) do
+    {:reply, TextEmbedder.healthy?(), state}
   end
+
+  @impl true
+  def handle_cast({:embedder_failed, reason}, state) do
+    TextEmbedder.note_failure(reason)
+    {:noreply, state}
+  end
+
+  @doc false
+  # The routing topology every search scores freshness with: read once at boot
+  # by the search process, or here when it is not running (a Mix task).
+  @spec topology() :: map()
+  def topology do
+    case :persistent_term.get(@topology_key, nil) do
+      nil -> load_topology()
+      topology -> topology
+    end
+  end
+
+  @doc false
+  # Replaces the topology searches read. The search process sets it at boot;
+  # tests set one that makes scoring raise.
+  @spec put_topology(map()) :: :ok
+  def put_topology(topology) when is_map(topology),
+    do: :persistent_term.put(@topology_key, topology)
+
+  defp load_topology do
+    case Routing.load() do
+      {:ok, t} -> t
+      {:error, _} -> %{half_lives: %{"default" => @default_half_life}}
+    end
+  end
+
+  # Whether this request takes the vector hop: the hybrid path is on and the
+  # embedder answers. The search process answers for the embedder, from the
+  # health it keeps for every search (see "Concurrency" in the moduledoc).
+  defp vector_hop?, do: hybrid_enabled?() and embedder_healthy?()
+
+  defp embedder_healthy? do
+    case Process.whereis(__MODULE__) do
+      pid when is_pid(pid) and pid != self() ->
+        GenServer.call(pid, :embedder_healthy?, @health_call_timeout)
+
+      _not_running ->
+        TextEmbedder.healthy?()
+    end
+  catch
+    :exit, _ -> false
+  end
+
+  # A query embedding that failed because the embedder is unavailable marks it
+  # unhealthy in the search process too, so the searches after it skip the
+  # vector hop for the health window instead of waiting on it again.
+  defp note_embed_failure({:error, reason}) do
+    with true <- TextEmbedder.unavailable?(reason),
+         pid when is_pid(pid) <- Process.whereis(__MODULE__) do
+      GenServer.cast(pid, {:embedder_failed, reason})
+    end
+
+    :ok
+  end
+
+  defp note_embed_failure(_result), do: :ok
 
   # Read by the failure report, which must not raise on options it did not expect.
   defp workspace_of(opts) when is_list(opts), do: Keyword.get(opts, :workspace_id, "default")
   defp workspace_of(_opts), do: "default"
 
-  defp run_search(query, opts, state) do
+  defp run_search(query, opts, topology) do
     with {:ok, opts} <- AsOf.put_resolved(opts) do
       # One instant for the whole request: the FTS stage, the hybrid stage and
       # a fallback between them all measure age against the same `as_of`.
-      do_run_search(query, opts, state)
+      do_run_search(query, opts, topology)
     end
   end
 
-  defp do_run_search(query, opts, state) do
+  defp do_run_search(query, opts, topology) do
     start = System.monotonic_time(:millisecond)
 
     # `healthy?` verifies the text embedder (Ollama, or the endpoint in
@@ -230,23 +303,23 @@ defmodule OptimalEngine.Retrieval.Search do
 
         # Pinned lexical: full text only, whatever the embedder is doing.
         mode(opts) == :lexical ->
-          do_search(query, opts, state.topology)
+          do_search(query, opts, topology)
 
         # Pinned hybrid: no quiet fall back to full text. A request that asked
         # for the vector hop and cannot have it is told so.
         mode(opts) == :hybrid ->
-          if hybrid_enabled?() and TextEmbedder.healthy?(),
-            do: do_hybrid_search(query, opts, state.topology),
+          if vector_hop?(),
+            do: do_hybrid_search(query, opts, topology),
             else: {:error, :hybrid_unavailable}
 
-        vector_allowed and hybrid_enabled?() and TextEmbedder.healthy?() ->
-          case do_hybrid_search(query, opts, state.topology) do
+        vector_allowed and vector_hop?() ->
+          case do_hybrid_search(query, opts, topology) do
             {:ok, _} = ok -> ok
-            {:error, _} -> do_search(query, opts, state.topology)
+            {:error, _} -> do_search(query, opts, topology)
           end
 
         true ->
-          do_search(query, opts, state.topology)
+          do_search(query, opts, topology)
       end
 
     # Durable memories are stored in their own versioned table and FTS index.
@@ -374,7 +447,12 @@ defmodule OptimalEngine.Retrieval.Search do
       end
       |> filter_memory_candidates(opts)
 
-    case Keyword.get(opts, :memory_search_mode, :hybrid) do
+    default_memory_mode =
+      if mode(opts) == :lexical and Keyword.get(opts, :type) != :memory,
+        do: :lexical,
+        else: :hybrid
+
+    case Keyword.get(opts, :memory_search_mode, default_memory_mode) do
       # The exact-phrase bonus is part of the score, so the order is the
       # score's order and not the order the SQL happened to return.
       value when value in [:lexical, "lexical"] ->
@@ -710,6 +788,11 @@ defmodule OptimalEngine.Retrieval.Search do
         %{expanded_query: query, key_entities: [], node_hints: []}
       end
 
+    # The graph boost's entities, read once: the full text stage and the final
+    # list below are boosted by the same ones.
+    graph = {query, graph_entities(query, opts)}
+    opts = Keyword.put(opts, :graph_entities, graph)
+
     # Step 2: Run FTS5 search (existing pipeline) — get more results for merging
     fts_opts = Keyword.put(opts, :limit, limit * 3)
 
@@ -762,7 +845,8 @@ defmodule OptimalEngine.Retrieval.Search do
 
           {context_pairs, chunk_pairs}
 
-        _ ->
+        failed ->
+          note_embed_failure(failed)
           # Pinned hybrid has no full-text fallback to hide behind.
           if mode(opts) == :hybrid, do: throw(:hybrid_unavailable), else: {[], []}
       end
@@ -1088,10 +1172,17 @@ defmodule OptimalEngine.Retrieval.Search do
     sn = ctx.sn_ratio || 0.5
     bm25 = bm25_rank || 1.0
 
-    final_score = bm25 * temporal * (0.5 + sn * 0.5)
+    final_score = bm25 * temporal * (0.5 + sn * 0.5) * genre_weight(ctx, topology)
 
     Ranking.put_score(ctx, final_score, 4)
   end
+
+  # A connector's daily log of messages, contacts and runs matches a content
+  # question by the names, counts and links it repeats, and outranked the
+  # meetings and documents that answer it; its genre's weight
+  # (`Routing.genre_weight_for/2`) is applied before the cut, so the contexts
+  # it would have crowded out are considered.
+  defp genre_weight(ctx, topology), do: Routing.genre_weight_for(topology, extract_genre(ctx))
 
   @doc false
   def temporal_factor(ctx_or_signal, now, topology) do
@@ -1149,12 +1240,23 @@ defmodule OptimalEngine.Retrieval.Search do
   # graph of the workspace searched. Its edges are read in the workspace's own
   # tenant: `:tenant_id` here defaults to "default" for memories, which is not
   # the tenant of every workspace.
+  #
+  # A search reads the graph once per query: the hybrid path boosts its full
+  # text stage and its final list by the same entities, which it reads first
+  # and passes down as `:graph_entities` (`{query, entities}`).
   defp try_graph_boost(results, query, opts) do
-    BridgeKnowledge.graph_boost(results, query, Keyword.take(opts, [:workspace_id]))
+    BridgeKnowledge.boost_with(results, graph_entities(query, opts))
   rescue
     _ -> results
   catch
     :exit, _ -> results
+  end
+
+  defp graph_entities(query, opts) do
+    case Keyword.get(opts, :graph_entities) do
+      {^query, entities} -> entities
+      _ -> BridgeKnowledge.connected_entities(query, Keyword.take(opts, [:workspace_id]))
+    end
   end
 
   # Record search event in episodic memory + SICA

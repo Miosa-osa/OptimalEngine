@@ -47,6 +47,7 @@ defmodule OptimalEngine.Workspace do
 
   @default_id "default"
   @allowed_statuses [:active, :archived]
+  @data_classes ~w(public internal confidential restricted)
   # The same rule portable topology documents use for workspace slugs.
   @slug_format ~r/\A[a-z0-9][a-z0-9-]{0,127}\z/
   # Tables whose rows a workspace record owns rather than names; the check
@@ -121,6 +122,20 @@ defmodule OptimalEngine.Workspace do
       other -> other
     end
   end
+
+  @doc """
+  Returns `true` when `workspace_id` is registered in `workspaces` under `tenant_id`.
+  """
+  @spec registered?(String.t(), String.t()) :: boolean()
+  def registered?(workspace_id, tenant_id)
+      when is_binary(workspace_id) and is_binary(tenant_id) do
+    case get(workspace_id) do
+      {:ok, %__MODULE__{tenant_id: ^tenant_id}} -> true
+      _ -> false
+    end
+  end
+
+  def registered?(_workspace_id, _tenant_id), do: false
 
   @doc """
   The tenant the rows written under a workspace id belong to: the
@@ -293,6 +308,7 @@ defmodule OptimalEngine.Workspace do
 
     with :ok <- check_slug(slug),
          :ok <- check_id(id, tenant_id),
+         {:ok, metadata} <- apply_optional_data_class(attrs, metadata),
          {:ok, external_id} <- requested_external_id(attrs, metadata),
          {:ok, organization} <- Organization.get(organization_id),
          true <- organization.tenant_id == tenant_id || {:error, :organization_tenant_mismatch},
@@ -376,12 +392,69 @@ defmodule OptimalEngine.Workspace do
     # the Store; a workspace's tenant never changes, so the read is safe.
     evidence_key = if Map.has_key?(attrs, :slug), do: rename_evidence_key(id)
 
-    with {:ok, requested} <- requested_external_id(attrs, given_metadata || %{}),
-         {:ok, {_current, updated}} <-
+    with {:ok, requested_class} <- requested_data_class(attrs),
+         {:ok, requested} <- requested_external_id(attrs, given_metadata || %{}),
+         {:ok, {current, updated}} <-
            Store.transaction(
-             &write_unless_taken(&1, id, attrs, given_metadata, requested, {evidence_key, opts})
+             &write_unless_taken(
+               &1,
+               id,
+               attrs,
+               given_metadata,
+               requested,
+               requested_class,
+               {evidence_key, opts}
+             )
            ) do
+      if Map.get(current.metadata || %{}, "data_class") !=
+           Map.get(updated.metadata || %{}, "data_class") do
+        OptimalEngine.Sync.GateCache.clear()
+      end
+
       {:ok, updated}
+    end
+  end
+
+  @doc "The valid workspace data classes: `public`, `internal`, `confidential`, `restricted`."
+  @spec data_classes() :: [String.t()]
+  def data_classes, do: @data_classes
+
+  @doc "True when `class` is one of `data_classes/0`."
+  @spec valid_data_class?(term()) :: boolean()
+  def valid_data_class?(class), do: class in @data_classes
+
+  @doc "Checks that `class` is a valid workspace data class."
+  @spec check_data_class(term()) :: :ok | {:error, :invalid_data_class}
+  def check_data_class(class) when class in @data_classes, do: :ok
+  def check_data_class(_class), do: {:error, :invalid_data_class}
+
+  @doc """
+  Sets a workspace's `metadata.data_class` (`public`, `internal`, `confidential`,
+  or `restricted`), preserving all other metadata keys and clearing the sync gate
+  cache so replication honors the new class immediately.
+  """
+  @spec set_data_class(String.t(), term(), keyword()) :: {:ok, t()} | {:error, term()}
+  def set_data_class(id, data_class, opts \\ []) when is_binary(id) do
+    update(id, %{data_class: data_class}, opts)
+  end
+
+  defp apply_optional_data_class(attrs, metadata) do
+    if Map.has_key?(attrs, :data_class) and not is_nil(attrs[:data_class]) do
+      with :ok <- check_data_class(attrs[:data_class]) do
+        {:ok, Map.put(metadata, "data_class", attrs[:data_class])}
+      end
+    else
+      {:ok, metadata}
+    end
+  end
+
+  defp requested_data_class(attrs) do
+    if Map.has_key?(attrs, :data_class) do
+      with :ok <- check_data_class(attrs[:data_class]) do
+        {:ok, {:set, attrs[:data_class]}}
+      end
+    else
+      {:ok, :unchanged}
     end
   end
 
@@ -524,19 +597,35 @@ defmodule OptimalEngine.Workspace do
   # The whole update runs on the row as read inside the transaction: the
   # slug, the external id and the metadata are computed from it, checked,
   # and written before any other writer can change it.
-  defp write_unless_taken(txn, id, attrs, given_metadata, requested, {evidence_key, opts}) do
+  defp write_unless_taken(
+         txn,
+         id,
+         attrs,
+         given_metadata,
+         requested,
+         requested_class,
+         {evidence_key, opts}
+       ) do
     with {:ok, current} <- locked(txn, id),
          {:ok, slug} <- next_slug(current, Map.get(attrs, :slug)),
          {:ok, external_id} <- next_external_id(current, requested),
          :ok <- unless_taken(txn, current, slug, external_id),
          {:ok, held} <- hold_handles(txn, current, slug) do
+      base_metadata = given_metadata || current.metadata
+
+      base_metadata =
+        case requested_class do
+          {:set, class} -> Map.put(base_metadata, "data_class", class)
+          :unchanged -> base_metadata
+        end
+
       updated = %{
         current
         | name: Map.get(attrs, :name, current.name),
           description: Map.get(attrs, :description, current.description),
           slug: slug,
           external_id: external_id,
-          metadata: with_identity(given_metadata || current.metadata, external_id, held)
+          metadata: with_identity(base_metadata, external_id, held)
       }
 
       with {:ok, updated} <- write(txn, updated),

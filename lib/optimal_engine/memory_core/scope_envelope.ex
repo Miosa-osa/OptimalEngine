@@ -31,6 +31,7 @@ defmodule OptimalEngine.MemoryCore.ScopeEnvelope do
   @scope_keys %{
     "actor" => :actor,
     "actor_id" => :actor_id,
+    "author" => :author,
     "created_by" => :created_by,
     "tenant_id" => :tenant_id,
     "workspace_id" => :workspace_id,
@@ -71,7 +72,7 @@ defmodule OptimalEngine.MemoryCore.ScopeEnvelope do
   def resolve(attrs, overrides \\ []) do
     merged = Keyword.merge(normalize(attrs), normalize(overrides))
 
-    actor = first_present(merged, [:actor, :actor_id, :created_by])
+    actor = first_present(merged, [:actor, :actor_id, :author, :created_by])
     tenant_id = first_present(merged, [:tenant_id])
     workspace_id = first_present(merged, [:workspace_id])
     operation_class = first_present(merged, [:operation_class])

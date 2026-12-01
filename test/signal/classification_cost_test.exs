@@ -175,7 +175,7 @@ defmodule OptimalEngine.Signal.ClassificationCostTest do
   test "work quadratic in its input does not pass as linear" do
     quadratic = fn text ->
       chunks = div(byte_size(text), 2048)
-      for i <- 1..chunks, do: :binary.copy(binary_part(text, 0, i * 2048))
+      for i <- 1..chunks, do: :crypto.hash(:sha256, binary_part(text, 0, i * 2048))
       :ok
     end
 

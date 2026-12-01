@@ -539,6 +539,35 @@ for {name, key} <- [
   end
 end
 
+# Workspace registration guard: HTTP writes to unregistered workspaces are
+# refused by default. Set OPTIMAL_ALLOW_UNREGISTERED_WORKSPACE_WRITES=1 only
+# for legacy single-tenant callers that write to ad hoc workspace IDs.
+case System.get_env("OPTIMAL_ALLOW_UNREGISTERED_WORKSPACE_WRITES") do
+  value when value in [nil, ""] ->
+    :ok
+
+  value when value in ["1", "true"] ->
+    config :optimal_engine,
+           :workspaces,
+           Keyword.put(
+             Application.get_env(:optimal_engine, :workspaces, []),
+             :require_registered_on_write,
+             false
+           )
+
+  value when value in ["0", "false"] ->
+    config :optimal_engine,
+           :workspaces,
+           Keyword.put(
+             Application.get_env(:optimal_engine, :workspaces, []),
+             :require_registered_on_write,
+             true
+           )
+
+  _ ->
+    raise ArgumentError, "OPTIMAL_ALLOW_UNREGISTERED_WORKSPACE_WRITES must be 1, 0, true or false"
+end
+
 # Local HTTP API - enabled on demand (the bundled engine turns it on; other
 # contexts leave it off). Port is env-driven so it can dodge a busy :4200.
 if System.get_env("OPTIMAL_API_ENABLED") == "true" do

@@ -85,6 +85,7 @@ defmodule OptimalEngine.Pipeline.Intake do
 
   alias OptimalEngine.Pipeline.Classifier, as: Classifier
   alias OptimalEngine.Pipeline.Decomposer, as: Decomposer
+  alias OptimalEngine.Pipeline.EntityFilter
   alias OptimalEngine.Pipeline.Parser.ParsedDoc
   alias OptimalEngine.Context
   alias OptimalEngine.Graph
@@ -105,6 +106,7 @@ defmodule OptimalEngine.Pipeline.Intake do
   alias OptimalEngine.Pipeline.SemanticProcessor, as: SemanticProcessor
   alias OptimalEngine.Signal
   alias OptimalEngine.Signal.{ModeDetector, TextHead, TimeLimit}
+  alias OptimalEngine.Signals.Provenance
   alias OptimalEngine.Store
   alias OptimalEngine.Store.ContextTenant
   alias OptimalEngine.Routing
@@ -167,7 +169,7 @@ defmodule OptimalEngine.Pipeline.Intake do
   """
   @spec process(String.t(), keyword()) :: {:ok, result()} | {:error, term()}
   def process(raw_text, opts \\ []) when is_binary(raw_text) do
-    result = GenServer.call(__MODULE__, {:process, raw_text, opts}, 30_000)
+    result = GenServer.call(__MODULE__, {:process, raw_text, opts}, 60_000)
 
     event = if match?({:ok, _}, result), do: :ingested, else: :rejected
     :telemetry.execute([:optimal_engine, :intake, event], %{count: 1}, %{})
@@ -220,13 +222,21 @@ defmodule OptimalEngine.Pipeline.Intake do
 
   def classify(raw_text, opts) when is_binary(raw_text), do: classify_text(raw_text, raw_text, opts)
 
+  defp normalize_genre_opt(genre) when is_binary(genre) do
+    trimmed = String.trim(genre)
+    if trimmed == "", do: nil, else: trimmed
+  end
+
+  defp normalize_genre_opt(_genre), do: nil
+
   # Classifies `raw_text`, the head of `whole` or all of it: Mode reads
   # `whole`, and the signal carries it.
   defp classify_text(raw_text, whole, opts) do
     # Merge explicit entities into known entities for extraction
     extra_entities = Keyword.get(opts, :entities, [])
     all_known = Enum.uniq(Keyword.get(opts, :known_entities, []) ++ extra_entities)
-    genre = Keyword.get(opts, :genre)
+    genre = normalize_genre_opt(Keyword.get(opts, :genre))
+    title = Keyword.get(opts, :title)
 
     # Intake always produces a signal unless the caller explicitly forces another type.
     # Without this, content with an empty path is classified as :resource and loses
@@ -238,6 +248,7 @@ defmodule OptimalEngine.Pipeline.Intake do
       known_entities: all_known,
       type: forced_type,
       genre: genre,
+      title: title,
       whole_text: whole
     ]
 
@@ -257,9 +268,11 @@ defmodule OptimalEngine.Pipeline.Intake do
           %{sig | mode: ModeDetector.resolve(body, genre: genre || sig.genre)}
       end
 
-    # Apply option overrides
+    # Apply option overrides. Omitted titles or generic capture placeholders
+    # ("capture", "signal", "aware") fall back to the classifier's heading/
+    # frontmatter title or the first meaningful sentence/line of the content.
     signal
-    |> maybe_override(:title, Keyword.get(opts, :title))
+    |> apply_title(Keyword.get(opts, :title), raw_text)
     |> maybe_override(:genre, genre)
     |> maybe_override(:node, Keyword.get(opts, :node))
     |> maybe_merge_entities(extra_entities)
@@ -280,7 +293,34 @@ defmodule OptimalEngine.Pipeline.Intake do
 
   @impl true
   def handle_call({:process, raw_text, opts}, _from, state) do
-    result = run_pipeline(raw_text, opts)
+    result =
+      try do
+        run_pipeline(raw_text, opts)
+      rescue
+        error ->
+          Logger.error(
+            "[Intake] Pipeline raised #{inspect(error.__struct__)}: #{Exception.message(error)}"
+          )
+
+          {:error, :intake_failed}
+      catch
+        :exit, {:timeout, _} ->
+          Logger.warning("[Intake] Pipeline call timed out waiting on store")
+          {:error, :store_busy}
+
+        :exit, {{:timeout, _}, _} ->
+          Logger.warning("[Intake] Pipeline nested call timed out waiting on store")
+          {:error, :store_busy}
+
+        :exit, {:noproc, _} ->
+          Logger.warning("[Intake] Pipeline downstream store unavailable")
+          {:error, :store_busy}
+
+        :exit, reason ->
+          Logger.error("[Intake] Pipeline exited unexpectedly: #{inspect(reason)}")
+          {:error, :intake_failed}
+      end
+
     {:reply, result, state}
   end
 
@@ -776,12 +816,9 @@ defmodule OptimalEngine.Pipeline.Intake do
       # The document names its source package and carries its labels from the
       # first write: nothing else on the row says what class it is, and
       # replication reads it before any ledger entry exists. A repaired
-      # context keeps the record of the repair.
-      metadata:
-        SecurityLabels.put(
-          Map.put(preserved_metadata(signal.id), "source_package_id", source_package.id),
-          source_package.security_labels
-        )
+      # context keeps the record of the repair, and re-ingesting an existing
+      # signal preserves its original author while updating `updated_by`.
+      metadata: context_metadata(signal.id, source_package, scope)
     }
 
     case Store.insert_context(context, fence_opts(opts)) do
@@ -801,14 +838,41 @@ defmodule OptimalEngine.Pipeline.Intake do
     end
   end
 
+  defp context_metadata(signal_id, source_package, scope) do
+    actor = scope.actor || source_package.created_by
+    preserved = preserved_metadata(signal_id)
+
+    base =
+      preserved
+      |> Map.put("source_package_id", source_package.id)
+      |> then(fn meta ->
+        cond do
+          is_nil(actor) ->
+            meta
+
+          Map.has_key?(preserved, "created_by") or Map.has_key?(preserved, "author") ->
+            Provenance.stamp_update(meta, actor)
+
+          true ->
+            Provenance.stamp_create(meta, actor)
+        end
+      end)
+
+    SecurityLabels.put(base, source_package.security_labels)
+  end
+
   # A context repaired by `OptimalEngine.UriRepair` records where it was in
-  # `metadata.uri_repair`; writing it again must not erase that record.
+  # `metadata.uri_repair`, and a re-ingested signal keeps its original author;
+  # writing it again must not erase those records.
   defp preserved_metadata(id) do
     case Store.raw_query("SELECT metadata FROM contexts WHERE id = ?1", [id]) do
       {:ok, [[json]]} when is_binary(json) ->
         case Jason.decode(json) do
-          {:ok, %{"uri_repair" => repair}} -> %{"uri_repair" => repair}
-          _ -> %{}
+          {:ok, %{} = existing} ->
+            Map.take(existing, ["uri_repair", "author", "created_by"])
+
+          _ ->
+            %{}
         end
 
       _ ->
@@ -1121,15 +1185,113 @@ defmodule OptimalEngine.Pipeline.Intake do
     _ -> :ok
   end
 
+  @capture_placeholder_titles MapSet.new(~w(capture signal aware))
+  @max_derived_title_chars 80
+
+  @doc """
+  Returns `true` when `title` is a generic capture command placeholder
+  (`"capture"`, `"signal"`, `"aware"`) rather than a real document title.
+  """
+  @spec placeholder_title?(term()) :: boolean()
+  def placeholder_title?(title) when is_binary(title) do
+    MapSet.member?(@capture_placeholder_titles, title |> String.trim() |> String.downcase())
+  end
+
+  def placeholder_title?(_), do: false
+
+  @doc """
+  Derives a concise, bounded title from the first meaningful line or sentence
+  of `raw_text`, stripping YAML frontmatter and leading markdown syntax.
+  Falls back to `"Untitled"` when no meaningful text exists.
+  """
+  @spec derive_title(String.t(), pos_integer()) :: String.t()
+  def derive_title(raw_text, max_len \\ @max_derived_title_chars) when is_binary(raw_text) do
+    {_fm, body} = Classifier.parse_frontmatter(raw_text)
+
+    first_line =
+      body
+      |> String.split(~r/\r?\n/)
+      |> Enum.map(&clean_title_line/1)
+      |> Enum.find(&meaningful_title_line?/1)
+
+    case first_line do
+      nil ->
+        "Untitled"
+
+      line ->
+        line
+        |> first_sentence()
+        |> String.trim()
+        |> String.trim_trailing(".")
+        |> String.trim()
+        |> bound_title(max_len)
+        |> case do
+          "" -> "Untitled"
+          title -> title
+        end
+    end
+  end
+
+  defp apply_title(%Signal{} = signal, explicit_title, raw_text) do
+    cond do
+      is_binary(explicit_title) and not placeholder_title?(explicit_title) ->
+        %{signal | title: explicit_title}
+
+      is_binary(signal.title) and String.trim(signal.title) != "" and
+        signal.title != "Untitled" and not placeholder_title?(signal.title) ->
+        signal
+
+      true ->
+        %{signal | title: derive_title(raw_text)}
+    end
+  end
+
+  defp clean_title_line(line) do
+    line
+    |> String.trim()
+    |> String.replace(~r/\A#+\s+/, "")
+    |> String.replace(~r/\A>\s*/, "")
+    |> String.replace(~r/\A(?:[-*+]|\d+\.)\s+/, "")
+    |> String.replace(~r/\A(?:\*\*|__)(.+)(?:\*\*|__)\z/, "\\1")
+    |> String.replace(~r/\s+/, " ")
+    |> String.trim()
+  end
+
+  defp meaningful_title_line?(""), do: false
+
+  defp meaningful_title_line?(line) do
+    not Regex.match?(~r/\A[-=*_`~#>\s|:]+\z/, line) and Regex.match?(~r/[[:alnum:]]/u, line)
+  end
+
+  defp first_sentence(line) do
+    case Regex.split(~r/(?<=[.!?])\s+/, line, parts: 2) do
+      [sentence | _] -> sentence
+      _ -> line
+    end
+  end
+
+  defp bound_title(str, max_len) do
+    if String.length(str) <= max_len do
+      str
+    else
+      cut = String.slice(str, 0, max_len)
+
+      case Regex.replace(~r/\s+\S*\z/, cut, "") do
+        "" -> cut
+        trimmed -> String.trim_trailing(trimmed, " ,;:-")
+      end
+    end
+  end
+
   defp maybe_override(signal, _key, nil), do: signal
-  defp maybe_override(signal, :title, val), do: %{signal | title: val}
   defp maybe_override(signal, :genre, val), do: %{signal | genre: val}
   defp maybe_override(signal, :node, val), do: %{signal | node: val}
 
-  defp maybe_merge_entities(signal, []), do: signal
+  defp maybe_merge_entities(signal, []),
+    do: %{signal | entities: EntityFilter.filter(signal.entities || [])}
 
   defp maybe_merge_entities(signal, extra) do
-    merged = Enum.uniq((signal.entities || []) ++ extra)
+    merged = EntityFilter.filter((signal.entities || []) ++ extra)
     %{signal | entities: merged}
   end
 
@@ -1352,8 +1514,7 @@ defmodule OptimalEngine.Pipeline.Intake do
       first = name |> String.split(" ") |> List.first("")
       [name, first]
     end)
-    |> Enum.reject(&(String.length(&1) < 3))
-    |> Enum.uniq()
+    |> EntityFilter.filter()
   rescue
     _ -> []
   end
@@ -1367,7 +1528,6 @@ defmodule OptimalEngine.Pipeline.Intake do
       first = name |> String.split(" ") |> List.first("")
       [name, first]
     end)
-    |> Enum.reject(&(String.length(&1) < 3))
-    |> Enum.uniq()
+    |> EntityFilter.filter()
   end
 end

@@ -53,11 +53,36 @@ defmodule OptimalEngine.Bridge.Knowledge do
   """
   @spec graph_boost([map()], String.t(), keyword()) :: [map()]
   def graph_boost(results, query, opts \\ []) when is_list(results) and is_binary(query) do
+    boost_with(results, connected_entities(query, opts))
+  end
+
+  @doc """
+  The entities the workspace's graph connects to the words of `query`: the
+  far end of every edge whose source or target holds one of the words (any
+  case). `graph_boost/3` boosts by them; a caller that boosts several lists
+  for one query reads them once and passes them to `boost_with/2`.
+
+  One statement reads the workspace's edges once for all the words. A read
+  that fails boosts nothing.
+  """
+  @spec connected_entities(String.t(), keyword()) :: MapSet.t()
+  def connected_entities(query, opts \\ []) when is_binary(query) do
     terms = query |> String.downcase() |> String.split(~r/\s+/, trim: true)
+    find_connected_entities(terms, Graph.scope(opts))
+  rescue
+    _ -> MapSet.new()
+  catch
+    :exit, _ -> MapSet.new()
+  end
 
-    connected_entities = find_connected_entities(terms, Graph.scope(opts))
-
-    if MapSet.size(connected_entities) == 0 do
+  @doc """
+  `graph_boost/3` with the entities already read (`connected_entities/2`):
+  each result's exact score is multiplied by 1 + 0.1 for each of its entities
+  among them.
+  """
+  @spec boost_with([map()], MapSet.t()) :: [map()]
+  def boost_with(results, connected) when is_list(results) do
+    if MapSet.size(connected) == 0 do
       results
     else
       Enum.map(results, fn result ->
@@ -65,7 +90,7 @@ defmodule OptimalEngine.Bridge.Knowledge do
 
         boost =
           entities
-          |> Enum.count(&MapSet.member?(connected_entities, &1))
+          |> Enum.count(&MapSet.member?(connected, &1))
           |> then(fn count -> 1.0 + count * 0.1 end)
 
         if is_number(Map.get(result, :score)) do
@@ -194,36 +219,34 @@ defmodule OptimalEngine.Bridge.Knowledge do
   # Private: SQLite-based graph queries
   # ---------------------------------------------------------------------------
 
+  # The targets of edges whose source holds a word, and the sources of edges
+  # whose target holds one, in one statement: the workspace's edges are read
+  # once per direction for all the words, where a statement per word and
+  # direction read them twice for every word (a six-word question read a
+  # workspace of 100,000 edges twelve times, with the Store held each time).
   defp find_connected_entities(terms, {tenant_id, ws}) do
-    scoped = "FROM graph_edges WHERE tenant_id = ?2 AND workspace_id = ?3"
+    case terms |> Enum.uniq() |> Enum.map(&"%#{&1}%") do
+      [] ->
+        MapSet.new()
 
-    terms
-    |> Enum.flat_map(fn term ->
-      params = ["%#{term}%", tenant_id, ws]
-
-      # Find entities connected as objects (term is subject)
-      objects =
-        case Store.raw_query(
-               "SELECT DISTINCT target_id #{scoped} AND LOWER(source_id) LIKE ?1",
-               params
-             ) do
-          {:ok, rows} -> Enum.map(rows, fn [target] -> target end)
-          _ -> []
+      patterns ->
+        holds = fn column ->
+          Enum.map_join(3..(length(patterns) + 2), " OR ", &"LOWER(#{column}) LIKE ?#{&1}")
         end
 
-      # Find entities connected as subjects (term is object)
-      subjects =
-        case Store.raw_query(
-               "SELECT DISTINCT source_id #{scoped} AND LOWER(target_id) LIKE ?1",
-               params
-             ) do
-          {:ok, rows} -> Enum.map(rows, fn [source] -> source end)
-          _ -> []
-        end
+        sql = """
+        SELECT target_id FROM graph_edges
+        WHERE tenant_id = ?1 AND workspace_id = ?2 AND (#{holds.("source_id")})
+        UNION
+        SELECT source_id FROM graph_edges
+        WHERE tenant_id = ?1 AND workspace_id = ?2 AND (#{holds.("target_id")})
+        """
 
-      objects ++ subjects
-    end)
-    |> MapSet.new()
+        case Store.raw_query(sql, [tenant_id, ws | patterns]) do
+          {:ok, rows} -> MapSet.new(rows, fn [entity] -> entity end)
+          _ -> MapSet.new()
+        end
+    end
   end
 
   defp format_context_markdown(entity, edges) do

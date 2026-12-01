@@ -2,7 +2,7 @@ defmodule OptimalEngine.Connectors.CredentialVaultPathTest do
   @moduledoc """
   The OpenBao path of a connector's credentials is built from its tenant and
   id. An id or tenant that is not in the form real ids take (a letter or digit,
-  then letters, digits, `.`, `_`, `:` and `-`, at most 128, no `..`) is
+  then letters, digits, `.`, `_`, `:`, `@` and `-`, at most 128, no `..`) is
   refused before OpenBao is asked: a `/` would address another secret in the
   tenant's tree.
   """
@@ -45,11 +45,19 @@ defmodule OptimalEngine.Connectors.CredentialVaultPathTest do
     "a..b",
     String.duplicate("a", 129),
     "with space",
-    "new\nline"
+    "new\nline",
+    "@leading",
+    "someone@example.com/other"
   ]
 
   test "ids of the shapes real connectors have are accepted" do
-    for id <- ["notion-ab12cd34ef", "pull:default:gmail", "ie-gone-8", "slack.team_1"] do
+    for id <- [
+          "notion-ab12cd34ef",
+          "pull:default:gmail",
+          "pull:default:gmail:someone@example.com",
+          "ie-gone-8",
+          "slack.team_1"
+        ] do
       assert {:ok, path} = CredentialVault.path("default", id)
       assert path == "optimal/connectors/default/#{id}"
     end

@@ -62,6 +62,7 @@ defmodule OptimalEngine.Sync do
   alias OptimalEngine.Signal
   alias OptimalEngine.Storage.Qdrant.Projection, as: QdrantProjection
   alias OptimalEngine.Storage.Qdrant.Removals, as: QdrantRemovals
+  alias OptimalEngine.Signals.Provenance
   alias OptimalEngine.Store
   alias OptimalEngine.Store.FileCache.Maintenance, as: Cache
   alias OptimalEngine.Store.Migrations
@@ -239,7 +240,7 @@ defmodule OptimalEngine.Sync do
     {:ok, rows} =
       Store.raw_query(
         """
-        SELECT sequence, id, device_id, entity_type, entity_id, operation, payload, payload_hash,
+        SELECT sequence, id, device_id, actor_id, entity_type, entity_id, operation, payload, payload_hash,
                idempotency_key, occurred_at
         FROM sync_mutations
         WHERE tenant_id = ?1 AND workspace_id = ?2 AND sequence > ?3
@@ -252,7 +253,7 @@ defmodule OptimalEngine.Sync do
 
     mutations =
       for(
-        [_seq, id, device, type, _entity, _op, _payload, _hash, key, _at] = row <- rows,
+        [_seq, id, device, _actor, type, _entity, _op, _payload, _hash, key, _at] = row <- rows,
         device != requester,
         Capture.replicated?(type),
         change_row?(id, device, key),
@@ -312,7 +313,8 @@ defmodule OptimalEngine.Sync do
     max_class = Keyword.get(opts, :max_class, "confidential")
     base = base_for(opts, tenant_id, workspace_id, local)
 
-    if Gate.workspace_rank(workspace_id) > Gate.class_rank(max_class) do
+    if Gate.workspace_restricted?(workspace_id) or
+         Gate.workspace_rank(workspace_id) > Gate.class_rank(max_class) do
       {:error, :workspace_class_above_gate}
     else
       columns = batch_columns(mutations)
@@ -2400,20 +2402,25 @@ defmodule OptimalEngine.Sync do
   defp record_ledger_row(txn, tenant_id, workspace_id, mutation) do
     payload = Jason.encode!(mutation["payload"])
 
+    actor_id =
+      Provenance.normalize_actor(mutation["actor_id"]) ||
+        Provenance.actor_from_payload(mutation["payload"])
+
     {:ok, _} =
       Store.txn_execute(
         txn,
         """
         INSERT OR IGNORE INTO sync_mutations
-          (id, tenant_id, workspace_id, device_id, entity_type, entity_id, operation, payload, payload_hash,
-           idempotency_key, occurred_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+          (id, tenant_id, workspace_id, device_id, actor_id, entity_type, entity_id, operation, payload,
+           payload_hash, idempotency_key, occurred_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
         """,
         [
           mutation["id"],
           tenant_id,
           workspace_id,
           mutation["device_id"],
+          actor_id,
           mutation["entity_type"],
           mutation["entity_id"],
           mutation["operation"],
@@ -3178,7 +3185,7 @@ defmodule OptimalEngine.Sync do
     {:ok, rows} =
       Store.raw_query(
         """
-        SELECT sequence, id, device_id, entity_type, entity_id, operation, payload, payload_hash, idempotency_key, occurred_at
+        SELECT sequence, id, device_id, actor_id, entity_type, entity_id, operation, payload, payload_hash, idempotency_key, occurred_at
         FROM sync_mutations
         WHERE tenant_id = ?1 AND workspace_id = ?2 AND sequence > ?3 AND device_id != ?4
           AND entity_type IN (#{replicated})
@@ -3263,7 +3270,7 @@ defmodule OptimalEngine.Sync do
   end
 
   defp releasable(mutations, gate) do
-    if Gate.workspace_above?(gate),
+    if Gate.workspace_restricted?(gate.workspace_id) or Gate.workspace_above?(gate),
       do: [],
       else: Enum.reject(mutations, &Gate.hold?(gate, &1))
   end
@@ -3465,13 +3472,14 @@ defmodule OptimalEngine.Sync do
     end
   end
 
-  defp to_mutation([seq, id, device, type, entity, op, payload, hash, key, at]) do
+  defp to_mutation([seq, id, device, actor_id, type, entity, op, payload, hash, key, at]) do
     payload = decode(payload)
 
     %{
       "sequence" => seq,
       "id" => id,
       "device_id" => device,
+      "actor_id" => Provenance.normalize_actor(actor_id) || Provenance.actor_from_payload(payload),
       "entity_type" => type,
       "entity_id" => entity,
       "operation" => op,

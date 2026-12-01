@@ -171,7 +171,7 @@ defmodule OptimalEngine.Memory do
 
     if encode? do
       remember_actor =
-        Map.get(attrs, :actor_id) || Map.get(attrs, :created_by) ||
+        Map.get(attrs, :actor_id) || Map.get(attrs, :created_by) || Map.get(attrs, :author) ||
           "system:memory-remember-bridge"
 
       claim_opts =
@@ -520,7 +520,8 @@ defmodule OptimalEngine.Memory do
       quarantine_state: if(encode?, do: "clear", else: "rejected"),
       metadata: governed_memory_metadata(attrs, gate, encode?, override_metadata),
       created_by:
-        Map.get(attrs, :created_by) || Map.get(attrs, :actor_id) || Keyword.get(opts, :actor_id),
+        Map.get(attrs, :created_by) || Map.get(attrs, :actor_id) || Map.get(attrs, :author) ||
+          Keyword.get(opts, :actor_id),
       access_policy_id: Map.get(attrs, :access_policy_id),
       security_labels: Map.get(attrs, :security_labels, []),
       partition_ids: Map.get(attrs, :partition_ids, [])

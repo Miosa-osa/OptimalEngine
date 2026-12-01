@@ -151,6 +151,28 @@ defmodule OptimalEngine.API.ReadShapeTest do
       :ok
     end
 
+    test "each node carries the kind the workspace's topology gives it, or null", ctx do
+      insert_context("shape-typed-#{ctx.suffix}", ctx.ws, %{title: "Typed", node: "undeclared"})
+
+      {:ok, _} =
+        Store.raw_query(
+          "INSERT INTO nodes (id, tenant_id, workspace_id, slug, name, kind) VALUES (?1, 'default', ?2, 'gnode', 'G node', 'project')",
+          ["shape-node-#{ctx.suffix}", ctx.ws]
+        )
+
+      on_exit(fn ->
+        Store.raw_query("DELETE FROM nodes WHERE id = ?1", ["shape-node-#{ctx.suffix}"])
+      end)
+
+      nodes = body(get("/api/graph?workspace=#{ctx.ws}&limit=1"))["nodes"]
+      by_name = Map.new(nodes, &{&1["node"], &1})
+
+      assert by_name["gnode"]["type"] == "project"
+      assert by_name["gnode"]["context_count"] == 55
+      assert Map.has_key?(by_name["undeclared"], "type")
+      assert by_name["undeclared"]["type"] == nil
+    end
+
     test "returns a page of contexts and counts the whole workspace", ctx do
       page = body(get("/api/graph?workspace=#{ctx.ws}&limit=2"))
 

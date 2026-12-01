@@ -136,7 +136,7 @@ defmodule OptimalEngine.Wiki.Scheduler do
     state = cancel_timer(state)
 
     Logger.debug("[Wiki.Scheduler] tick — scanning all active workspaces")
-    run_all_workspaces()
+    OptimalEngine.Background.guard("Wiki.Scheduler", :skipped, &run_all_workspaces/0)
 
     next_ms = next_interval_ms()
     timer_ref = Process.send_after(self(), :tick, next_ms)

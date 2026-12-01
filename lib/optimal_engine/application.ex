@@ -114,6 +114,8 @@ defmodule OptimalEngine.Application do
       OptimalEngine.Pipeline.Router,
       OptimalEngine.Pipeline.Indexer,
       OptimalEngine.Retrieval.Search,
+      # Storage audits started over HTTP, with their results (GET /api/stores/audit/jobs/:id).
+      OptimalEngine.StorageAudit.Jobs,
       OptimalEngine.Pipeline.Intake,
       OptimalEngine.Insight.Simulate,
       {Registry, keys: :unique, name: OptimalEngine.SessionRegistry},

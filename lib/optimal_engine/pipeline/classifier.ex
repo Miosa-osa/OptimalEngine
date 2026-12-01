@@ -36,6 +36,7 @@ defmodule OptimalEngine.Pipeline.Classifier do
   alias OptimalEngine.Signal.TimeLimit
   alias OptimalEngine.Pipeline.Classifier.Classification
   alias OptimalEngine.Pipeline.Decomposer.{Chunk, ChunkTree}
+  alias OptimalEngine.Pipeline.EntityFilter
 
   @type_patterns [
     {:decide, ~r/decided:|we decided|decision:|approved:|rejected:/i},
@@ -174,7 +175,8 @@ defmodule OptimalEngine.Pipeline.Classifier do
     {frontmatter, body} = parse_frontmatter(content)
     known_entities = Keyword.get(opts, :known_entities, [])
 
-    genre = genre_hint(opts) || extract_genre(frontmatter, body)
+    title_hint = Keyword.get(opts, :title)
+    genre = genre_hint(opts) || extract_genre(frontmatter, body, title_hint)
     mode = extract_mode(frontmatter, mode_body(content, body, opts), genre)
     type = extract_type(frontmatter, body)
     format = extract_format(frontmatter)
@@ -535,25 +537,33 @@ defmodule OptimalEngine.Pipeline.Classifier do
 
   defp genre_hint(opts) do
     case Keyword.get(opts, :genre) do
-      genre when is_binary(genre) and genre != "" -> genre
-      _ -> nil
+      genre when is_binary(genre) ->
+        trimmed = String.trim(genre)
+        if trimmed == "", do: nil, else: trimmed
+
+      _ ->
+        nil
     end
   end
 
-  defp extract_genre(fm, body) do
+  defp extract_genre(fm, body, title_hint \\ nil) do
     raw =
       get_in(fm, ["signal", "genre"]) ||
         Map.get(fm, "genre")
 
-    cond do
-      raw && is_binary(raw) && GenreRegistry.valid?(raw) -> raw
-      raw && is_binary(raw) -> raw
-      true -> detect_genre(body)
+    title = title_hint || get_in(fm, ["signal", "title"]) || Map.get(fm, "title")
+
+    case raw do
+      value when is_binary(value) ->
+        GenreRegistry.canonicalize(value, content: body, title: title, preserve_custom: true)
+
+      _ ->
+        detect_genre(body, title)
     end
   end
 
   # Form, heading and keyword cues, then the registry; see GenreDetector.
-  defp detect_genre(body), do: GenreDetector.detect(body)
+  defp detect_genre(body, title), do: GenreDetector.detect_with_title(body, title)
 
   defp extract_type(fm, body) do
     raw =
@@ -652,12 +662,13 @@ defmodule OptimalEngine.Pipeline.Classifier do
     end
   end
 
-  @doc "The names in `known_entities` (longer than two characters) that `body` mentions as words."
+  @doc "The valid non-stop-word names in `known_entities` that `body` mentions as words."
   @spec extract_entities(String.t(), [String.t()]) :: [String.t()]
   def extract_entities(body, known_entities) when is_list(known_entities) do
     known_entities
+    |> EntityFilter.filter()
     |> Enum.filter(fn name ->
-      String.length(name) > 2 && Regex.match?(~r/\b#{Regex.escape(name)}\b/i, body)
+      Regex.match?(~r/\b#{Regex.escape(name)}\b/i, body)
     end)
     |> Enum.uniq()
   end

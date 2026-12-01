@@ -13,7 +13,8 @@ defmodule OptimalEngine.API.PermissionPlug do
   remains available, but claim review still requires an explicit reviewer.
   Authenticated review identities come from the key, never request input.
   """
-  @read_posts ~w(/api/rag /api/assemble /api/reconstruct /api/render/context /api/storage/plan /api/routing/classify)
+  @read_posts ~w(/api/rag /api/assemble /api/reconstruct /api/render/context /api/storage/plan /api/routing/classify
+                 /api/stores/audit/jobs)
   @topology_roots ~w(nodes organizations entities entity-mentions entity-relationships review data-steward workspaces
                      topology routing protocol)
   @behaviour Plug
@@ -63,17 +64,32 @@ defmodule OptimalEngine.API.PermissionPlug do
     end
   end
 
-  # Every authenticated mutation acts as the key's principal. A body that
-  # names a different actor is refused; an absent actor is filled in, so no
-  # handler can record a caller-chosen identity.
-  @actor_fields ~w(actor_id verifier_id created_by)
+  # Every authenticated mutation acts as the key's principal. A body or actor
+  # header that names a different actor is refused; an absent actor is filled
+  # in, so no handler can record a caller-chosen identity.
+  @actor_fields ~w(actor_id verifier_id created_by updated_by author)
 
   defp bind_actor(conn, key) do
     principal = key.principal_id || "api_key:" <> key.id
     body = conn.body_params
     body = if is_map(body) and not is_struct(body), do: body, else: %{}
 
-    if Enum.any?(@actor_fields, fn field -> body[field] not in [nil, principal] end) do
+    header_actor =
+      case get_req_header(conn, "x-optimal-actor") do
+        [value | _] when is_binary(value) ->
+          case String.trim(value) do
+            "" -> nil
+            trimmed -> trimmed
+          end
+
+        _ ->
+          nil
+      end
+
+    body_mismatch? = Enum.any?(@actor_fields, fn field -> body[field] not in [nil, principal] end)
+    header_mismatch? = header_actor not in [nil, principal]
+
+    if body_mismatch? or header_mismatch? do
       deny(conn, "actor_identity_mismatch")
     else
       body = Map.put(body, "actor_id", principal)

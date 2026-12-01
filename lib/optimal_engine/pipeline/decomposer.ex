@@ -512,17 +512,28 @@ defmodule OptimalEngine.Pipeline.Decomposer do
     do: Enum.reverse(acc)
 
   defp slide_windows_bytes(text, offset, total, window, step, acc) do
-    take = min(window, total - offset)
-    slice = slice_bytes(text, offset, take)
-    next_offset = offset + step
-    new_acc = [{offset, slice} | acc]
+    start_off = align_utf8_start(text, offset)
 
-    # Stop once we've reached the end
-    if offset + take >= total do
-      Enum.reverse(new_acc)
+    if start_off >= total do
+      Enum.reverse(acc)
     else
-      slide_windows_bytes(text, next_offset, total, window, step, new_acc)
+      end_off = align_utf8_end(text, min(start_off + window, total), start_off, total)
+      slice = :binary.part(text, start_off, max(end_off - start_off, 0))
+      new_acc = [{start_off, slice} | acc]
+
+      continue_slide_windows(text, start_off, end_off, total, window, step, new_acc)
     end
+  end
+
+  defp continue_slide_windows(_text, _start_off, end_off, total, _window, _step, acc)
+       when end_off >= total do
+    Enum.reverse(acc)
+  end
+
+  defp continue_slide_windows(text, start_off, end_off, total, window, step, acc) do
+    aligned_next = align_utf8_start(text, start_off + step)
+    next_offset = if aligned_next <= start_off, do: end_off, else: aligned_next
+    slide_windows_bytes(text, next_offset, total, window, step, acc)
   end
 
   # ─── helpers ─────────────────────────────────────────────────────────────
@@ -531,14 +542,49 @@ defmodule OptimalEngine.Pipeline.Decomposer do
     "sha256:" <> (:crypto.hash(:sha256, text) |> Base.encode16(case: :lower))
   end
 
-  # Safe binary slice that clamps to the string length. Works around Elixir's
-  # `String.slice` being codepoint-aware; we want raw bytes here since offsets
-  # are byte offsets from the parser.
+  # Safe binary slice aligned to UTF-8 codepoint boundaries so multi-byte
+  # characters (e.g. emojis in chat exports) are never split mid-sequence.
   defp slice_bytes(binary, offset, length)
        when is_binary(binary) and is_integer(offset) and is_integer(length) do
     total = byte_size(binary)
-    clamped_offset = max(min(offset, total), 0)
-    clamped_length = max(min(length, total - clamped_offset), 0)
-    :binary.part(binary, clamped_offset, clamped_length)
+    raw_start = max(min(offset, total), 0)
+    raw_end = max(min(raw_start + max(length, 0), total), raw_start)
+    start_off = align_utf8_start(binary, raw_start)
+    end_off = align_utf8_end(binary, raw_end, start_off, total)
+    :binary.part(binary, start_off, max(end_off - start_off, 0))
+  end
+
+  # Walk back past any UTF-8 continuation bytes (10xxxxxx) to the start of a codepoint.
+  defp align_utf8_start(_bin, 0), do: 0
+
+  defp align_utf8_start(bin, pos) when pos >= byte_size(bin), do: byte_size(bin)
+
+  defp align_utf8_start(bin, pos) do
+    if utf8_continuation?(bin, pos), do: align_utf8_start(bin, pos - 1), else: pos
+  end
+
+  # Walk back to a codepoint boundary; if walking back would collapse to `start_off`,
+  # walk forward to the end of the single codepoint so progress is guaranteed.
+  defp align_utf8_end(_bin, pos, _start_off, total) when pos >= total, do: total
+
+  defp align_utf8_end(bin, pos, start_off, total) do
+    if utf8_continuation?(bin, pos) do
+      backed = align_utf8_start(bin, pos)
+      if backed > start_off, do: backed, else: advance_past_continuation(bin, pos, total)
+    else
+      pos
+    end
+  end
+
+  defp advance_past_continuation(_bin, pos, total) when pos >= total, do: total
+
+  defp advance_past_continuation(bin, pos, total) do
+    if utf8_continuation?(bin, pos),
+      do: advance_past_continuation(bin, pos + 1, total),
+      else: pos
+  end
+
+  defp utf8_continuation?(bin, pos) do
+    Bitwise.band(:binary.at(bin, pos), 0xC0) == 0x80
   end
 end

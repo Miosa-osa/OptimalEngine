@@ -31,7 +31,7 @@ defmodule OptimalEngine.Analyses.Worker do
 
   @impl true
   def handle_info(:tick, state) do
-    run()
+    OptimalEngine.Background.guard("Analyses", :skipped, &run/0)
     if state.interval > 0, do: Process.send_after(self(), :tick, state.interval)
     {:noreply, state}
   end

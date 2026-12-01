@@ -275,14 +275,14 @@ defmodule OptimalEngine.Store.SQLite do
   @spec insert_context(Context.t()) :: :ok | {:error, term()}
   @impl OptimalEngine.Store.Adapter
   def insert_context(%Context{} = context) do
-    GenServer.call(__MODULE__, {:insert_context, context}, 10_000)
+    GenServer.call(__MODULE__, {:insert_context, context}, 30_000)
   end
 
   @impl OptimalEngine.Store.Adapter
   def insert_context(%Context{} = context, opts) do
     case Keyword.get(opts, :fence) do
       nil -> insert_context(context)
-      fence -> GenServer.call(__MODULE__, {:insert_context, context, fence}, 10_000)
+      fence -> GenServer.call(__MODULE__, {:insert_context, context, fence}, 30_000)
     end
   end
 
@@ -1624,6 +1624,7 @@ defmodule OptimalEngine.Store.SQLite do
 
   defp insert_context_row(db, %Context{tenant_id: tenant_id} = ctx) do
     row = Context.to_row(ctx)
+    created_by = OptimalEngine.Signals.Provenance.from_metadata(ctx.metadata).created_by
 
     sql = """
     INSERT OR REPLACE INTO contexts (
@@ -1632,14 +1633,14 @@ defmodule OptimalEngine.Store.SQLite do
       mode, genre, signal_type, format, structure,
       node, sn_ratio, entities,
       created_at, modified_at, valid_from, valid_until, supersedes,
-      routed_to, metadata, workspace_id, tenant_id
+      routed_to, metadata, workspace_id, tenant_id, created_by
     ) VALUES (
       ?1, ?2, ?3, ?4, ?5,
       ?6, ?7, ?8,
       ?9, ?10, ?11, ?12, ?13,
       ?14, ?15, ?16,
       ?17, ?18, ?19, ?20, ?21,
-      ?22, ?23, ?24, ?25
+      ?22, ?23, ?24, ?25, ?26
     )
     """
 
@@ -1668,7 +1669,8 @@ defmodule OptimalEngine.Store.SQLite do
       row.routed_to,
       row.metadata,
       row.workspace_id,
-      tenant_id
+      tenant_id,
+      created_by
     ]
 
     result =
@@ -1698,16 +1700,50 @@ defmodule OptimalEngine.Store.SQLite do
   defp insert_entities(db, %Context{id: id, entities: entities, tenant_id: tenant_id} = ctx)
        when is_list(entities) do
     workspace_id = ctx.workspace_id || "default"
+    clean = OptimalEngine.Pipeline.EntityFilter.filter(entities)
 
-    Enum.each(entities, fn entity ->
+    if clean == [] do
+      :ok
+    else
+      known_types = lookup_known_entity_types(db, tenant_id)
+
       sql =
-        "INSERT OR IGNORE INTO entities (context_id, name, type, workspace_id, tenant_id) VALUES ('#{escape(id)}', '#{escape(entity)}', 'person', '#{escape(workspace_id)}', '#{escape(tenant_id)}')"
+        "INSERT OR IGNORE INTO entities (context_id, name, type, workspace_id, tenant_id) VALUES (?1, ?2, ?3, ?4, ?5)"
 
-      Exqlite.Sqlite3.execute(db, sql)
-    end)
+      Enum.each(clean, fn entity ->
+        type = OptimalEngine.Pipeline.EntityFilter.infer_type(entity, known_types)
+        exec_stmt(db, sql, [id, entity, type, workspace_id, tenant_id])
+      end)
+    end
   end
 
   defp insert_entities(_db, _ctx), do: :ok
+
+  defp lookup_known_entity_types(db, tenant_id) do
+    sql = "SELECT name, slug, kind FROM nodes WHERE tenant_id = ?1"
+
+    with {:ok, stmt} <- Exqlite.Sqlite3.prepare(db, sql),
+         :ok <- bind(db, stmt, [tenant_id || "default"]),
+         {:ok, rows} <- collect_rows_raw(db, stmt, []),
+         :ok <- Exqlite.Sqlite3.release(db, stmt) do
+      Enum.reduce(rows, %{}, fn [name, slug, kind], acc ->
+        acc
+        |> maybe_put_kind(name, kind)
+        |> maybe_put_kind(slug, kind)
+      end)
+    else
+      _ -> %{}
+    end
+  rescue
+    _ -> %{}
+  end
+
+  defp maybe_put_kind(acc, key, kind)
+       when is_binary(key) and key != "" and is_binary(kind) and kind != "" do
+    Map.put(acc, String.downcase(String.trim(key)), kind)
+  end
+
+  defp maybe_put_kind(acc, _key, _kind), do: acc
 
   # ---------------------------------------------------------------------------
   # Private: Collection helpers

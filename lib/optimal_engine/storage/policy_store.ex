@@ -322,7 +322,7 @@ defmodule OptimalEngine.Storage.PolicyStore do
   end
 
   defp releasable(gate, mutations) do
-    if Gate.workspace_above?(gate),
+    if Gate.workspace_restricted?(gate.workspace_id) or Gate.workspace_above?(gate),
       do: [],
       else: Enum.reject(mutations, &Gate.hold_known?(gate, gate_shape(&1)))
   end

@@ -112,9 +112,20 @@ defmodule OptimalEngine.Signal.GenreDetector do
     {"standup", ~r/\bstand-?up\b/i},
     {"changelog", ~r/\bchangelog\b|^v?\d+\.\d+\.\d+\b/i},
     {"release-notes", ~r/\brelease notes\b/i},
-    {"brief", ~r/\bbrief\b/i},
+    {"status-report", ~r/\bstatus report\b/i},
+    {"deal-memo", ~r/\bdeal memo\b/i},
+    {"retrospective", ~r/\bretrospective\b/i},
+    {"roadmap", ~r/\broadmap\b/i},
+    {"proposal", ~r/\bproposal\b/i},
+    {"contract", ~r/\b(contract|agreement)\b/i},
+    {"nda", ~r/\bnda\b|\bnon-?disclosure\b/i},
+    {"invoice", ~r/\binvoice\b/i},
+    {"readme", ~r/\breadme\b/i},
+    {"report", ~r/\breport\b/i},
+    {"brief", ~r/\b(brief|memo)\b/i},
     {"plan", ~r/\bplan\b/i},
-    {"note", ~r/\bnotes\b/i}
+    {"note", ~r/\bnotes\b/i},
+    {"transcript", ~r/\bmeeting\b/i}
   ]
 
   @title_max_words 12
@@ -186,6 +197,32 @@ defmodule OptimalEngine.Signal.GenreDetector do
   end
 
   def detect(_), do: @default_genre
+
+  @doc """
+  Detects the genre of `text`, consulting an out-of-band `title` when `text`
+  alone falls back to the default genre `"note"`.
+  """
+  @spec detect_with_title(String.t() | nil, String.t() | nil) :: String.t()
+  def detect_with_title(text, title) do
+    body = if is_binary(text), do: text, else: ""
+
+    case detect(body) do
+      @default_genre when is_binary(title) ->
+        trimmed = String.trim(title)
+
+        if trimmed == "" do
+          @default_genre
+        else
+          # Prepend the title as a markdown heading followed by a second line
+          # so `title_genre/1` evaluates it cleanly even for short bodies.
+          sample = "# " <> trimmed <> "\n\n" <> if(String.trim(body) == "", do: trimmed, else: body)
+          detect(sample)
+        end
+
+      genre ->
+        genre
+    end
+  end
 
   defp detect_text(text) do
     text = TextHead.take(text, @sample_bytes)

@@ -63,6 +63,7 @@ defmodule OptimalEngine.Connectors.Routing do
   alias OptimalEngine.Pipeline.Intake
   alias OptimalEngine.Routing.RuleStore
   alias OptimalEngine.Signal
+  alias OptimalEngine.Signal.GenreRegistry
   alias OptimalEngine.Viability.SignalEvents
 
   @identity_fields ~w(sender domain label channel)
@@ -190,7 +191,12 @@ defmodule OptimalEngine.Connectors.Routing do
       [
         workspace_id: placed.workspace_id,
         tenant_id: tenant_id,
-        genre: signal.genre,
+        genre:
+          GenreRegistry.canonicalize(signal.genre,
+            title: signal.title,
+            content: signal.content,
+            preserve_custom: true
+          ),
         title: signal.title,
         entities: signal.entities || [],
         write_files: value(config, "write_files") == true,

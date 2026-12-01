@@ -210,6 +210,10 @@ defmodule OptimalEngine.Sync.Gate do
     end
   end
 
+  @doc "True when the workspace's own data class is `restricted` (or unknown, which fails closed to `restricted`)."
+  @spec workspace_restricted?(String.t()) :: boolean()
+  def workspace_restricted?(workspace_id), do: workspace_rank(workspace_id) >= @restricted
+
   @doc "True when the workspace's own data class is above the gate."
   @spec workspace_above?(t()) :: boolean()
   def workspace_above?(%__MODULE__{workspace_id: workspace_id, rank: rank}),
@@ -219,7 +223,8 @@ defmodule OptimalEngine.Sync.Gate do
 
   @doc "True when the mutation must stay on this Engine."
   @spec hold?(t(), map()) :: boolean()
-  def hold?(%__MODULE__{mode: :class, rank: rank}, _mutation) when rank >= @restricted, do: false
+  def hold?(%__MODULE__{mode: :class, rank: rank} = gate, mutation) when rank >= @restricted,
+    do: signal_restricted?(gate, mutation)
 
   def hold?(%__MODULE__{mode: :class, rank: gate_rank} = gate, mutation) do
     case mutation_rank(gate, mutation) do
@@ -227,6 +232,144 @@ defmodule OptimalEngine.Sync.Gate do
       rank -> rank > gate_rank
     end
   end
+
+  # A signal explicitly flagged `data_class == "restricted"` (and the source
+  # package / derived rows attached to it, including memory-core lineage rows
+  # such as `derivation_ledger` and `relationship_edges`) never leaves this
+  # Engine, even when the serving or peer ceiling is raised to `restricted`.
+  @signal_derived_tables ~w(chunks vectors entities decisions signal_events open_loops
+                            observations entity_mentions entity_aliases entity_identifiers
+                            claims facts memories memory_objects memory_detail_objects
+                            relationship_edges derivation_ledger episodes
+                            graph_edges edges training_examples)
+
+  defp signal_restricted?(gate, mutation) do
+    table = mutation["entity_type"]
+    row = mutation_row(mutation)
+
+    cond do
+      table == "contexts" ->
+        row_data_class_restricted?(row) or
+          current_context_restricted?(gate, mutation["entity_id"] || row["id"])
+
+      table == "source_packages" ->
+        row_data_class_restricted?(row) or
+          current_source_package_restricted?(gate, mutation["entity_id"] || row["id"])
+
+      table in @signal_derived_tables ->
+        derived_signal_restricted?(gate, table, row)
+
+      true ->
+        false
+    end
+  end
+
+  defp row_data_class_restricted?(row) when is_map(row) do
+    case SecurityLabels.metadata_map(row["metadata"]) do
+      %{"data_class" => class} when is_binary(class) ->
+        String.downcase(String.trim(class)) == "restricted"
+
+      _ ->
+        false
+    end
+  end
+
+  defp row_data_class_restricted?(_other), do: false
+
+  defp current_context_restricted?(gate, id) when is_binary(id) and id != "" do
+    memoized(gate, {:signal_restricted_ctx, id}, fn ->
+      case query!("SELECT metadata FROM contexts WHERE id = ?1 ORDER BY id LIMIT 1", [id]) do
+        [[meta_json]] ->
+          meta = SecurityLabels.metadata_map(meta_json)
+
+          row_data_class_restricted?(%{"metadata" => meta}) or
+            current_source_package_restricted?(gate, meta["source_package_id"])
+
+        _ ->
+          false
+      end
+    end)
+  end
+
+  defp current_context_restricted?(_gate, _id), do: false
+
+  defp current_source_package_restricted?(gate, id) when is_binary(id) and id != "" do
+    memoized(gate, {:signal_restricted_sp, id}, fn ->
+      case query!("SELECT metadata FROM source_packages WHERE id = ?1 ORDER BY id LIMIT 1", [id]) do
+        [[meta_json]] -> row_data_class_restricted?(%{"metadata" => meta_json})
+        _ -> false
+      end
+    end)
+  end
+
+  defp current_source_package_restricted?(_gate, _id), do: false
+
+  defp current_claim_restricted?(gate, id) when is_binary(id) and id != "" do
+    memoized(gate, {:signal_restricted_claim, id}, fn ->
+      case query!(
+             "SELECT signal_id, source_package_id FROM claims WHERE id = ?1 ORDER BY id LIMIT 1",
+             [id]
+           ) do
+        [[signal_id, sp_id]] ->
+          current_context_restricted?(gate, signal_id) or
+            current_source_package_restricted?(gate, sp_id)
+
+        _ ->
+          false
+      end
+    end)
+  end
+
+  defp current_claim_restricted?(_gate, _id), do: false
+
+  defp derived_signal_restricted?(gate, table, row) do
+    ctx_ids =
+      [
+        row["signal_id"],
+        row["context_id"],
+        row["source_context_id"],
+        if(table in ["graph_edges", "edges"], do: row["source_id"]),
+        if(table in ["graph_edges", "edges"], do: row["target_id"]),
+        if(table == "observations", do: row["source"])
+      ]
+      |> Enum.filter(&(is_binary(&1) and &1 != ""))
+
+    Enum.any?(ctx_ids, &current_context_restricted?(gate, &1)) or
+      current_source_package_restricted?(gate, row["source_package_id"]) or
+      lineage_signal_restricted?(gate, table, row)
+  end
+
+  defp lineage_signal_restricted?(gate, table, row) when is_map(row) do
+    spec_refs =
+      case Lineage.spec(table) do
+        nil -> []
+        spec -> Lineage.refs(spec, row)
+      end
+
+    extra_refs =
+      if table == "derivation_ledger",
+        do: Lineage.link_refs(row["output_object_links"]),
+        else: []
+
+    Enum.any?(spec_refs ++ extra_refs, fn
+      {:row, "contexts", id} ->
+        current_context_restricted?(gate, id)
+
+      {:row, "source_packages", id} ->
+        current_source_package_restricted?(gate, id)
+
+      {:row, "claims", id} ->
+        current_claim_restricted?(gate, id)
+
+      {:any, id} ->
+        current_context_restricted?(gate, id) or current_source_package_restricted?(gate, id)
+
+      _ ->
+        false
+    end)
+  end
+
+  defp lineage_signal_restricted?(_gate, _table, _row), do: false
 
   @doc """
   `hold?/2` for a ledger that callers may also append to
@@ -1534,7 +1677,7 @@ defmodule OptimalEngine.Sync.Gate do
       columns = Lineage.columns(spec)
 
       sql =
-        "SELECT #{Enum.map_join(columns, ", ", &quote_name/1)} FROM #{quote_name(table)} WHERE #{quote_name(key)} = ?1 LIMIT 1"
+        "SELECT #{Enum.map_join(columns, ", ", &quote_name/1)} FROM #{quote_name(table)} WHERE #{quote_name(key)} = ?1 ORDER BY #{quote_name(key)} LIMIT 1"
 
       case query!(sql, [id]) do
         [values | _] -> columns |> Enum.zip(values) |> Map.new()

@@ -42,6 +42,8 @@ defmodule OptimalEngine.Batch do
   alias OptimalEngine.Memory
   alias OptimalEngine.Pipeline.Intake
   alias OptimalEngine.ReadScope
+  alias OptimalEngine.Signals.DataClass, as: SignalDataClass
+  alias OptimalEngine.Signals.Provenance
   alias OptimalEngine.Store
   alias OptimalEngine.Wiki
   alias OptimalEngine.Workspace
@@ -173,7 +175,7 @@ defmodule OptimalEngine.Batch do
           &(&1.uri || &1.id)
         )
 
-      {:ok, signals, withheld}
+      {:ok, attach_signal_metadata(signals, workspace_id, tenant_id), withheld}
     end
   end
 
@@ -295,6 +297,26 @@ defmodule OptimalEngine.Batch do
       Logger.warning("[Batch] Skipping signal item — missing content: #{inspect(Map.keys(item))}")
       :error
     else
+      actor =
+        item["author"] || item[:author] || item["created_by"] || item[:created_by] ||
+          item["actor_id"] || item[:actor_id]
+
+      labels =
+        case {item["data_class"] || item[:data_class],
+              item["security_labels"] || item[:security_labels]} do
+          {class, list} when is_binary(class) and is_list(list) ->
+            if SignalDataClass.valid?(class), do: Enum.uniq([class | list]), else: list
+
+          {class, _} when is_binary(class) ->
+            if SignalDataClass.valid?(class), do: [class], else: nil
+
+          {_, list} when is_list(list) ->
+            list
+
+          _ ->
+            nil
+        end
+
       intake_opts =
         [workspace_id: workspace_id]
         |> maybe_kw_put(:tenant_id, tenant_id)
@@ -302,6 +324,8 @@ defmodule OptimalEngine.Batch do
         |> maybe_kw_put(:node, item["node"] || item[:node])
         |> maybe_kw_put(:title, item["title"] || item[:title])
         |> maybe_kw_put(:entities, item["entities"] || item[:entities])
+        |> maybe_kw_put(:actor_id, actor)
+        |> maybe_kw_put(:security_labels, labels)
 
       case Intake.process(content, intake_opts) do
         {:ok, _result} ->
@@ -330,6 +354,10 @@ defmodule OptimalEngine.Batch do
       Logger.warning("[Batch] Skipping memory item — missing content")
       :error
     else
+      actor =
+        item["author"] || item[:author] || item["created_by"] || item[:created_by] ||
+          item["actor_id"] || item[:actor_id]
+
       attrs =
         %{content: content, workspace_id: workspace_id, tenant_id: tenant_id}
         |> maybe_map_put(:is_static, item["is_static"] || item[:is_static])
@@ -337,6 +365,7 @@ defmodule OptimalEngine.Batch do
         |> maybe_map_put(:citation_uri, item["citation_uri"] || item[:citation_uri])
         |> maybe_map_put(:source_chunk_id, item["source_chunk_id"] || item[:source_chunk_id])
         |> maybe_map_put(:metadata, item["metadata"] || item[:metadata])
+        |> maybe_map_put(:actor_id, actor)
 
       case Memory.create(attrs) do
         {:ok, %{was_existing: true}} ->
@@ -420,6 +449,44 @@ defmodule OptimalEngine.Batch do
     end
   end
 
+  defp attach_signal_metadata([], _workspace_id, _tenant_id), do: []
+
+  defp attach_signal_metadata(signals, workspace_id, tenant_id) do
+    meta_by_id =
+      case Store.raw_query(
+             """
+             SELECT id, metadata, created_by
+             FROM contexts
+             WHERE tenant_id = ?2 AND workspace_id = ?1 AND type = 'signal'
+             """,
+             [workspace_id, tenant_id]
+           ) do
+        {:ok, rows} ->
+          Map.new(rows, fn [id, metadata_json, created_by_col] ->
+            {id, {metadata_json, created_by_col}}
+          end)
+
+        _ ->
+          %{}
+      end
+
+    Enum.map(signals, fn sig ->
+      {metadata_json, created_by_col} = Map.get(meta_by_id, sig.id, {nil, nil})
+      prov = Provenance.from_metadata(metadata_json)
+      author = prov.author || Provenance.normalize_actor(created_by_col)
+      created_by = prov.created_by || Provenance.normalize_actor(created_by_col)
+      updated_by = prov.updated_by || created_by
+
+      Map.merge(sig, %{
+        data_class: SignalDataClass.of_metadata(metadata_json),
+        security_labels: SignalDataClass.security_labels_of(metadata_json),
+        author: author,
+        created_by: created_by,
+        updated_by: updated_by
+      })
+    end)
+  end
+
   defp signal_row_to_map([
          id,
          uri,
@@ -479,6 +546,9 @@ defmodule OptimalEngine.Batch do
          created_at,
          updated_at
        ]) do
+    metadata = decode_json(metadata_json)
+    prov = Provenance.from_metadata(metadata)
+
     %{
       id: id,
       tenant_id: tenant_id,
@@ -496,7 +566,10 @@ defmodule OptimalEngine.Batch do
       citation_uri: citation_uri,
       source_chunk_id: source_chunk_id,
       audience: audience,
-      metadata: decode_json(metadata_json),
+      author: prov.author,
+      created_by: prov.created_by,
+      updated_by: prov.updated_by,
+      metadata: metadata,
       created_at: created_at,
       updated_at: updated_at
     }

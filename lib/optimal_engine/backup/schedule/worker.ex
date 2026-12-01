@@ -36,7 +36,7 @@ defmodule OptimalEngine.Backup.Schedule.Worker do
 
   @impl true
   def handle_info(:tick, state) do
-    run()
+    OptimalEngine.Background.guard("Backup.Schedule", :skipped, &run/0)
 
     if state.interval > 0,
       do: Process.send_after(self(), :tick, min(state.interval, @check_interval))

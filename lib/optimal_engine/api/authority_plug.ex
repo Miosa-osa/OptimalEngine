@@ -7,19 +7,21 @@ defmodule OptimalEngine.API.AuthorityPlug do
   each request is described as an authority request:
 
   * subject - the acting principal (`OptimalEngine.API.Actor`);
-  * action - `read`, `search`, `write`, `erase`, `export`, `sync`, or
-    `admin`, from the method and route;
+  * action - `read`, `search`, `write`, `share`, `erase`, `export`, `sync`,
+    or `admin`, from the method and route;
   * resource - `optimal://<workspace>/<route path>`;
-  * data class - the workspace's `metadata.data_class`, default `internal`.
+  * data class - the highest of the workspace's `metadata.data_class`
+    (default `internal`) and any `data_class` or `security_labels` declared
+    on the request body.
 
   A request carrying `x-optimal-grant` is admitted against that grant (exact
   binding, one use). Otherwise the decision point answers. In `enforce` a
   refusal returns 403 with the reason; in `observe` it is recorded as
   evidence and the request continues.
 
-  Authority, key, status, and version routes are never governed here: they
-  have their own checks, and governing them could lock out the people who
-  fix policy.
+  Authority, key, health, status, and version routes are never governed here:
+  they have their own checks, and governing them could lock out the people
+  who fix policy.
   """
 
   @behaviour Plug
@@ -29,9 +31,10 @@ defmodule OptimalEngine.API.AuthorityPlug do
   alias OptimalEngine.API.Actor
   alias OptimalEngine.Authority.{Admission, Decision, Evidence, Settings}
 
-  @ungoverned ~w(authority auth principals version status metrics)
+  @ungoverned ~w(authority auth health principals version status metrics)
   @search_roots ~w(search grep rag recall assemble reconstruct)
   @admin_roots ~w(backup maintenance)
+  @class_rank %{"public" => 0, "internal" => 1, "confidential" => 2, "restricted" => 3}
 
   @impl true
   def init(opts), do: opts
@@ -63,7 +66,7 @@ defmodule OptimalEngine.API.AuthorityPlug do
       subject: Actor.of(conn),
       action: action(conn.method, route),
       resource: "optimal://#{workspace_id || "engine"}/#{resource_path(route)}",
-      data_class: data_class(workspace_id)
+      data_class: effective_data_class(workspace_id, conn.body_params)
     }
   end
 
@@ -152,6 +155,9 @@ defmodule OptimalEngine.API.AuthorityPlug do
 
   defp action("GET", ["batch", "export" | _]), do: "export"
 
+  defp action(method, ["workspaces", _id, "share"]) when method not in ["GET", "HEAD"],
+    do: "share"
+
   defp action(method, [root | _]) when root in @search_roots and method in ["GET", "POST"],
     do: "search"
 
@@ -174,5 +180,59 @@ defmodule OptimalEngine.API.AuthorityPlug do
       _ ->
         "internal"
     end
+  end
+
+  defp effective_data_class(workspace_id, body_params) do
+    ws_class = data_class(workspace_id)
+
+    case request_data_class(body_params) do
+      nil -> ws_class
+      req_class -> higher_class(ws_class, req_class)
+    end
+  end
+
+  defp request_data_class(%{} = body) when not is_struct(body) do
+    declared =
+      case body["data_class"] do
+        class when is_binary(class) and class != "" -> normalize_class(class)
+        _ -> nil
+      end
+
+    from_labels =
+      case body["security_labels"] do
+        labels when is_list(labels) ->
+          labels
+          |> Enum.map(&label_class/1)
+          |> Enum.reject(&is_nil/1)
+          |> Enum.reduce(nil, &higher_class/2)
+
+        _ ->
+          nil
+      end
+
+    higher_class(declared, from_labels)
+  end
+
+  defp request_data_class(_body), do: nil
+
+  defp normalize_class(class) when is_binary(class) do
+    down = class |> String.trim() |> String.downcase()
+    if down in OptimalEngine.Authority.Policy.data_classes(), do: down, else: "restricted"
+  end
+
+  defp label_class("class:" <> rest), do: normalize_class(rest)
+
+  defp label_class(label) when is_binary(label) do
+    down = label |> String.trim() |> String.downcase()
+    if down in OptimalEngine.Authority.Policy.data_classes(), do: down, else: nil
+  end
+
+  defp label_class(_label), do: nil
+
+  defp higher_class(nil, b), do: b
+  defp higher_class(a, nil), do: a
+
+  defp higher_class(a, b) do
+    if Map.get(@class_rank, a, 3) >= Map.get(@class_rank, b, 3), do: a, else: b
   end
 end

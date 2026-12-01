@@ -84,8 +84,8 @@ defmodule OptimalEngine.Store.Postgres do
   # the writer names, the owner of the workspace id, or the one of the row it
   # replaces.
   @insert_context """
-  INSERT INTO contexts (#{@context_columns}, tenant_id)
-  VALUES (#{Enum.map_join(1..25, ", ", &"$#{&1}")})
+  INSERT INTO contexts (#{@context_columns}, tenant_id, created_by)
+  VALUES (#{Enum.map_join(1..26, ", ", &"$#{&1}")})
   """
 
   # The owner of a workspace id: its registered workspace's tenant, else the
@@ -110,7 +110,7 @@ defmodule OptimalEngine.Store.Postgres do
 
   @insert_entity """
   INSERT INTO entities (context_id, name, type, workspace_id, tenant_id)
-  VALUES ($1, $2, 'person', $3, $4)
+  VALUES ($1, $2, $3, $4, $5)
   ON CONFLICT DO NOTHING
   """
 
@@ -323,7 +323,8 @@ defmodule OptimalEngine.Store.Postgres do
 
   defp write_context_row(txn, %Context{tenant_id: tenant_id} = context) do
     row = Context.to_row(context)
-    params = Enum.map(@context_fields, &Map.fetch!(row, &1)) ++ [tenant_id]
+    created_by = OptimalEngine.Signals.Provenance.from_metadata(context.metadata).created_by
+    params = Enum.map(@context_fields, &Map.fetch!(row, &1)) ++ [tenant_id, created_by]
 
     with {:ok, _} <- txn_native(txn, "DELETE FROM contexts WHERE id = $1", [row.id]),
          {:ok, _} <- txn_native(txn, @insert_context, params) do
@@ -340,13 +341,44 @@ defmodule OptimalEngine.Store.Postgres do
   defp write_entities(txn, %Context{id: id, entities: entities, tenant_id: tenant_id} = context)
        when is_list(entities) do
     workspace_id = context.workspace_id || "default"
+    clean = OptimalEngine.Pipeline.EntityFilter.filter(entities)
 
-    for entity <- entities do
-      txn_native(txn, @insert_entity, [id, entity, workspace_id, tenant_id])
+    if clean == [] do
+      []
+    else
+      known_types = lookup_known_entity_types(txn, tenant_id)
+
+      for entity <- clean do
+        type = OptimalEngine.Pipeline.EntityFilter.infer_type(entity, known_types)
+        txn_native(txn, @insert_entity, [id, entity, type, workspace_id, tenant_id])
+      end
     end
   end
 
   defp write_entities(_txn, _context), do: []
+
+  defp lookup_known_entity_types(txn, tenant_id) do
+    case txn_native(txn, "SELECT name, slug, kind FROM nodes WHERE tenant_id = $1", [
+           tenant_id || "default"
+         ]) do
+      {:ok, %{rows: rows}} ->
+        Enum.reduce(rows, %{}, fn [name, slug, kind], acc ->
+          acc
+          |> maybe_put_kind(name, kind)
+          |> maybe_put_kind(slug, kind)
+        end)
+
+      _ ->
+        %{}
+    end
+  end
+
+  defp maybe_put_kind(acc, key, kind)
+       when is_binary(key) and key != "" and is_binary(kind) and kind != "" do
+    Map.put(acc, String.downcase(String.trim(key)), kind)
+  end
+
+  defp maybe_put_kind(acc, _key, _kind), do: acc
 
   @doc "Reads one context by id."
   @spec get_context(String.t()) :: {:ok, Context.t()} | {:error, :not_found}

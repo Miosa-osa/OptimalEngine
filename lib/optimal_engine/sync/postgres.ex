@@ -92,9 +92,9 @@ defmodule OptimalEngine.Sync.Postgres do
   # so a row sealed already is ignored.
   @ledger_insert """
   INSERT INTO sync_mutations
-    (id, tenant_id, organization_id, workspace_id, device_id, entity_type, entity_id, operation,
-     payload, payload_hash, idempotency_key, occurred_at)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    (id, tenant_id, organization_id, workspace_id, device_id, actor_id, entity_type, entity_id,
+     operation, payload, payload_hash, idempotency_key, occurred_at)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
   ON CONFLICT DO NOTHING
   """
 
