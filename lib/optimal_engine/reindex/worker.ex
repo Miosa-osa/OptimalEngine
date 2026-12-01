@@ -58,6 +58,14 @@ defmodule OptimalEngine.Reindex.Worker do
     error ->
       Logger.warning("[Reindex] pass failed: #{Exception.message(error)}")
       0
+  catch
+    # A store call that times out exits; the next tick drains again instead of crashing the worker.
+    :exit, reason ->
+      Logger.warning(
+        "[Reindex] pass skipped, the store did not answer: #{inspect(reason, limit: 5)}"
+      )
+
+      0
   end
 
   defp owner, do: "reindex-worker:#{node()}:#{System.pid()}"

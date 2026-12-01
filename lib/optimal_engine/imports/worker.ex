@@ -48,7 +48,7 @@ defmodule OptimalEngine.Imports.Worker do
   end
 
   def handle_info(:tick, state) do
-    run(state)
+    OptimalEngine.Background.guard("Imports", 0, fn -> run(state) end)
     if state.interval > 0, do: Process.send_after(self(), :tick, state.interval)
     {:noreply, state}
   end

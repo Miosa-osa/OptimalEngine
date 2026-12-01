@@ -43,7 +43,7 @@ defmodule OptimalEngine.MemoryCore.ReconstructionScheduler do
 
   @impl true
   def handle_info(:tick, state) do
-    _ = run_all()
+    _ = OptimalEngine.Background.guard("MemoryCore.Reconstruction", :skipped, &run_all/0)
     Process.send_after(self(), :tick, state.interval_ms)
     {:noreply, state}
   end
