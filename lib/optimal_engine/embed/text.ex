@@ -76,7 +76,9 @@ defmodule OptimalEngine.Embed.Text do
   @outcome_key :embed_outcome
   @outcome_rewrite_ms 5_000
   @status_ttl_ms 60_000
-  @status_probe_ms 1_500
+  # As long as one request may take (`@timeout_ms`): a shorter budget read a busy
+  # machine as a broken embedder, and health flapped while embeddings were stored.
+  @status_probe_ms 5_000
   @batch_inputs 64
   @batch_bytes 512_000
   # A batch answered 429 is retried once when the endpoint asks for at most this wait.
@@ -545,7 +547,7 @@ defmodule OptimalEngine.Embed.Text do
   outcome of the latest real embedding request in any process (a request the
   cache answered does not count), kept for `:status_ttl_ms` (default 60
   seconds). Past that, or before any request, one probe bounded to
-  `:status_probe_ms` (default 1,500) asks again and records its answer. An
+  `:status_probe_ms` (default 5,000) asks again and records its answer. An
   error that is the input's fault (empty or too long) says nothing about the
   embedder and is not recorded.
   """
