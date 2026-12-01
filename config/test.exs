@@ -75,3 +75,7 @@ config :optimal_engine, :memory_embeddings, auto_index: false
 config :optimal_engine, :embed, on_ingest: false
 config :optimal_engine, :semantic_processing, enabled: false
 config :optimal_engine, :app_data, semantic_indexing: :off
+
+# Existing unit/integration tests write to ad hoc workspace IDs without
+# registering each one first; registration guard tests enable this explicitly.
+config :optimal_engine, :workspaces, require_registered_on_write: false

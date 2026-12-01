@@ -101,6 +101,10 @@ config :logger, :console,
   format: "[$level] $message\n",
   metadata: [:module, :request_id]
 
+# Refuse HTTP writes to workspaces that have not been registered via
+# POST /api/workspaces (or the seeded "default" workspace).
+config :optimal_engine, :workspaces, require_registered_on_write: true
+
 # IANA time zones for workspace rhythm and boot (tz ships the database).
 config :elixir, :time_zone_database, Tz.TimeZoneDatabase
 

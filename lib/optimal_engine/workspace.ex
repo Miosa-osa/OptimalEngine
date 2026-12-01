@@ -123,6 +123,20 @@ defmodule OptimalEngine.Workspace do
   end
 
   @doc """
+  Returns `true` when `workspace_id` is registered in `workspaces` under `tenant_id`.
+  """
+  @spec registered?(String.t(), String.t()) :: boolean()
+  def registered?(workspace_id, tenant_id)
+      when is_binary(workspace_id) and is_binary(tenant_id) do
+    case get(workspace_id) do
+      {:ok, %__MODULE__{tenant_id: ^tenant_id}} -> true
+      _ -> false
+    end
+  end
+
+  def registered?(_workspace_id, _tenant_id), do: false
+
+  @doc """
   The tenant the rows written under a workspace id belong to: the
   workspace's; for an id no workspace has, the tenant its `"<tenant>:"`
   prefix names when that tenant exists; else `"default"`. Contexts, graph
