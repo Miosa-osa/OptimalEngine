@@ -1,9 +1,9 @@
 {
   "contract_version": 1,
   "repository": "Miosa-osa/OptimalEngine",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "api_version": "v1",
-  "expected_migration": 93,
+  "expected_migration": 94,
   "capabilities": [
     "workspace_mix_tasks",
     "governed_claim_review",

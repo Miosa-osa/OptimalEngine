@@ -157,7 +157,8 @@ defmodule OptimalEngine.Store.Migrations do
       migration_app_data_change_origin(),
       migration_sync_peer_remote_workspace(),
       migration_sync_peer_home(),
-      migration_sync_holds()
+      migration_sync_holds(),
+      migration_ledger_redaction()
     ]
 
     # A failing-migration test release appends one migration that fails on
@@ -195,7 +196,7 @@ defmodule OptimalEngine.Store.Migrations do
   # column the older one did not send as it was. A migration that renames,
   # retypes or drops a replicated column, or changes what a value means, is not
   # listed: Engines on either side of it pause until both run it.
-  @sync_bridgeable [91, 92, 93]
+  @sync_bridgeable [91, 92, 93, 94]
 
   @doc "Whether two Engines either side of migration `version` can still sync."
   @spec sync_bridgeable?(integer()) :: boolean()
@@ -949,6 +950,36 @@ defmodule OptimalEngine.Store.Migrations do
         "CREATE INDEX IF NOT EXISTS idx_sync_runs_peer ON sync_runs(peer_id, id)"},
        {"idx_sync_runs_workspace",
         "CREATE INDEX IF NOT EXISTS idx_sync_runs_workspace ON sync_runs(tenant_id, workspace_id, id)"}
+     ]}
+  end
+
+  # Erased content leaves the change ledger (`OptimalEngine.Sync.Redaction`):
+  # a ledger row whose content was erased keeps its place, sequence, device and
+  # time, its payload is rewritten to the row's key with a `redacted` marker, and
+  # `redacted_at` says when. `ledger_redactions` is the replicated request that
+  # tells a peer to do the same to its copies of a row's changes: the type of
+  # the row, its id, a reason code and the version erased, and nothing else (a
+  # peer erases by its own rule for the table).
+  @ledger_redaction_version 94
+  defp migration_ledger_redaction do
+    {@ledger_redaction_version,
+     "ledger redaction: erased content leaves sync_mutations, and peers are told",
+     [
+       {"sync_mutations.redacted_at", "ALTER TABLE sync_mutations ADD COLUMN redacted_at TEXT"},
+       {"ledger_redactions",
+        """
+        CREATE TABLE IF NOT EXISTS ledger_redactions (
+          id TEXT PRIMARY KEY,
+          tenant_id TEXT NOT NULL DEFAULT 'default',
+          workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+          target_type TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          version TEXT NOT NULL
+        )
+        """},
+       {"idx_ledger_redactions_entity",
+        "CREATE INDEX IF NOT EXISTS idx_ledger_redactions_entity ON ledger_redactions(workspace_id, target_type, entity_id)"}
      ]}
   end
 

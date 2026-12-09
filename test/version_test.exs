@@ -7,7 +7,7 @@ defmodule OptimalEngine.VersionTest do
     info = Version.info()
 
     assert info.application == "optimal_engine"
-    assert info.version == "0.4.0"
+    assert info.version == "0.5.0"
     assert info.release_channel == "dev"
     assert "dev" in Version.release_channels()
     contract = File.read!(Path.expand("../engine-contract.json", __DIR__)) |> Jason.decode!()
@@ -24,7 +24,7 @@ defmodule OptimalEngine.VersionTest do
     assert info.git_sha =~ ~r/^(unknown|[0-9a-f]{40})$/
     assert {:ok, _datetime, 0} = DateTime.from_iso8601(info.build_timestamp)
     assert info.api_version == "v1"
-    assert info.expected_migration == 93
+    assert info.expected_migration == 94
     assert info.components.evidence_plan == "evidence-plan-v1"
     assert info.components.profile_router == "profile-router-v1"
     assert info.components.candidate_portfolio == "candidate-portfolio-v1"

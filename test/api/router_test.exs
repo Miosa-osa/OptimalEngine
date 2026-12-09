@@ -42,7 +42,7 @@ defmodule OptimalEngine.API.RouterTest do
       assert Map.has_key?(body, "status")
       assert Map.has_key?(body, "ok?")
       assert Map.has_key?(body, "checks")
-      assert body["release"]["version"] == "0.4.0"
+      assert body["release"]["version"] == "0.5.0"
     end
   end
 
@@ -52,8 +52,8 @@ defmodule OptimalEngine.API.RouterTest do
       assert conn.status == 200
       assert {:ok, body} = Jason.decode(conn.resp_body)
       assert body["application"] == "optimal_engine"
-      assert body["version"] == "0.4.0"
-      assert body["expected_migration"] == 93
+      assert body["version"] == "0.5.0"
+      assert body["expected_migration"] == 94
       assert body["components"]["candidate_portfolio"] == "candidate-portfolio-v1"
     end
   end
@@ -63,8 +63,8 @@ defmodule OptimalEngine.API.RouterTest do
       conn = request(:get, "/api/health")
       assert conn.status == 200
       assert {:ok, body} = Jason.decode(conn.resp_body)
-      assert body["release"]["version"] == "0.4.0"
-      assert body["release"]["expected_migration"] == 93
+      assert body["release"]["version"] == "0.5.0"
+      assert body["release"]["expected_migration"] == 94
     end
 
     test "status agrees with the checks it reports" do

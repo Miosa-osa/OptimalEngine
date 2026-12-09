@@ -3,6 +3,39 @@
 All notable changes to the Optimal Engine are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.5.0] - 2026-12-09
+
+### Added
+- **Forge CI automations**: `.miosa/automations.yml` defining 6 parallel CI checks (2-partition Elixir suite with PostgreSQL and DuckDB, pinned Elixir 1.19.5 format/compile/version/API-reference check, Client CLI and MCP release archives, MCP server tests, and Agent Control Plane integrity).
+- **Async storage audits and workspace controls**: `POST /api/stores/audit/jobs` and `GET /api/stores/audit/jobs/:id` for non-blocking deep audits, `POST /api/signals/:id/node` for signal filing, `PUT /api/workspaces/:id/data-class` for workspace data-class policy, and `GET /api/graph/daily-counts` plus newest-first `GET /api/graph` pagination (`limit` up to 1000, `sort`, `group_by=day`) with node kinds included.
+- **Per-signal restricted data-class safety**: `PUT /api/signals/:id/data-class`, ingest security labels, and per-signal restricted sync exclusion (holding restricted signals and lineage-derived `derivation_ledger`, `relationship_edges`, and `claims` rows even when the sync ceiling is raised to `restricted`).
+- **Replication ledger redaction on erasure (migration 94)**: erased content leaves `sync_mutations`, unsealed `sync_capture`, and `sync_conflicts` inside the erasure transaction (`OptimalEngine.Sync.Redaction`), peers redact their copies via replicated `ledger_redactions` requests, NATS ledger subjects are purged, `mix optimal.ledger.redact` provides an idempotent backfill for prior erasures, and migration 94 stays sync-bridgeable across migration 93 peers.
+- **Author provenance**: `author`, `created_by`, and `updated_by` fields across ingest, memories, reads, and the replication ledger.
+- **Confidential workspace member policy and 143 canonical genres**: confidential member policy with distinct share enforcement, visible `authority_mode` in `/api/health`, and taxonomy alignment across `priv/genres.exs` and `GenreRegistry`.
+- **Prebuilt signed Desktop OTP release bundles**: self-contained `darwin-arm64` and `linux-x64` OTP release tarballs with bundled native libraries and Ed25519-signed `SHA256SUMS` for 1-click Local Engine install in MIOSA Desktop.
+
+### Changed
+- **Search and graph performance**: parallel search execution, single-pass graph boost edge reads, lexical memory mode, connector activity log weighting, mailbox connector IDs, and embedder health timeout reporting.
+- **Unregistered workspace write guard**: `WorkspaceAuthPlug` now defaults to denying HTTP writes targeting unregistered workspaces.
+
+### Fixed
+- **Busy-store background guard**: `OptimalEngine.Background` catches busy SQLite store timeouts in background timers instead of crashing the supervision tree.
+- **Graph, capture, and entity extraction**: derived capture titles for untitled ingests, stop-word entity filtering, HTTP 413/503 responses on oversized or busy ingests, PostgreSQL entity insert node-kind lookups, deterministic ordered `LIMIT` queries, and fast-CPU calibration for the quadratic classification cost self-test.
+
+## [0.4.0] - 2026-11-26
+
+### Added
+- **Multi-provider storage architecture**: PostgreSQL canonical store (`OPTIMAL_STORE=postgres`) alongside SQLite with verified SQLite-to-PostgreSQL migration and offsite backups, plus optional adapters for Qdrant vectors, Valkey cache, NATS JetStream queues, OpenBao secrets and transit sealing, and DuckDB/Parquet workspace analytics.
+- **Replication and multi-org local Engine**: local-to-cloud replication with multi-organization tenant isolation on a single local Engine, home-ordered conflict resolution, additive cross-schema syncing, large-delete holds with payload digests and undo, and workspace bundle transfer.
+- **App Data layer and typed SDKs**: collections, records, full-text and structured queries, transactions, change feeds, file attachments, data keys, and typed TypeScript and Python App Data clients.
+- **Packaged client CLI and MCP server**: POSIX `optimal` (`oe`) client CLI and `@optimal-engine/mcp` server with bearer authentication, profile and waking-Engine handling, and single-step machine installer (`install-client.sh`).
+- **Optimal Authority and VSM viability**: policy packs, scoped API keys and grants, evidence chains, VSM systems, Signal Theory proxy metrics, variety ratio, trajectory alerts, and System 3* audits.
+- **Schema migrations through migration 93**: full append-only migration parity across SQLite and PostgreSQL.
+
+### Changed
+- Relicensed Optimal Engine under the Apache 2.0 license.
+- Standardized the release toolchain on Elixir 1.19.5 and Erlang/OTP 28.5.0.5.
+
 ## [0.3.0] — 2026-06-11
 
 ### Added

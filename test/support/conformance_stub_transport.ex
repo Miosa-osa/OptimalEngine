@@ -11,11 +11,11 @@ defmodule OptimalEngine.Conformance.Transport.Stub do
   @version %{
     "application" => "optimal_engine",
     "repository" => "example/repository",
-    "version" => "0.4.0",
+    "version" => "0.5.0",
     "git_sha" => String.duplicate("a", 40),
     "api_version" => "v1",
     "contract_version" => 1,
-    "expected_migration" => 93,
+    "expected_migration" => 94,
     "capabilities" => []
   }
 
