@@ -339,6 +339,18 @@ class RouteMappingTests(CliTestCase):
                     '--source', 'voice/1', '--origin', 'voice', *opts], 'POST', '/api/library/capture',
                    body=dict(scope, title='Title', source='voice/1', type='note', origin='voice', content='A note', request_id='r1'))
 
+    def test_library_preserves_transcript_and_selects_mode(self):
+        scope = ["--workspace", "default:sales", "--project", "dispatch"]
+        capture = ["library", "capture", "-", "--request-id", "ingest1",
+                   "--source", "voice/2", "--title", "Title", "--origin", "voice", *scope]
+        transcript = "First line.\r\nSecond line.\n\n"
+        self.check(capture, "POST", "/api/library/capture",
+                   body={"content": transcript}, stdin=transcript)
+        bad = self.run_cli(*capture, stdin="binary\x00text")
+        self.assertNotEqual(bad.returncode, 0)
+        self.check(["library", "search", "new guidelines", "--mode", "hybrid", *scope],
+                   "GET", "/api/library/search", {"mode": "hybrid"})
+
     def test_retrieval_commands(self):
         ws = 'default:sales'
         self.check(['search', 'pricing & terms', ws, '-n', '3'], 'GET', '/api/search',

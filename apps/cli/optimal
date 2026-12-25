@@ -1146,7 +1146,8 @@ Loops
 
 Retrieve
   library <command> --project <slug> --workspace <id> [--visibility private|team]
-      list, status, search "question" [--history], open <revision> [--section <n>]
+      list, status, search "question" [--history] [--mode lexical|hybrid|semantic]
+      open <revision> [--section <n>]
       history <document>, graph [id], terms [label], proposals, preview <proposal>
       capture <note|-> --title <name> --source <id> --request-id <id> [--origin voice]
   search "query" [ws] [--limit] [--offset] [--type memory] [--as-of iso8601] [--mode lexical|hybrid|auto]
@@ -1356,7 +1357,7 @@ case $CMD in
       proposals) _lp=proposals; set -- after "${O_after:-}" ;;
       list) _lp=documents; set -- type "${O_type:-}" after "${O_after:-}" ;;
       search) _lp=search; _q=$(need_text "${1:-}" question) || exit
-              set -- q "$_q" history "${O_history:+true}" ;;
+              set -- q "$_q" history "${O_history:+true}" mode "${O_mode:-}" ;;
       open | history | preview)
         case ${1:-} in ""|*[!A-Za-z0-9_-]*) usage_die "missing or invalid library id" ;; esac
         case $_sub in
@@ -1369,10 +1370,24 @@ case $CMD in
       status) _lp=status; set -- ;;
       capture)
         [ -n "${O_title:-}" ] && [ -n "${O_source:-}" ] && [ -n "${O_request_id:-}" ] || usage_die "library capture needs --title, --source and --request-id"
-        _text=$(need_text "${1:-}" "note or -") || exit
+        # Shell substitution and awk normally remove trailing newlines.
+        # Keep a sentinel through both steps to preserve the exact transcript.
+        if [ "${1:-}" = - ]; then
+          mktmp
+          head -c 1000001 >"$_t" || die 1 "cannot read library text"
+          _size=$(wc -c <"$_t")
+          [ "$_size" -le 1000000 ] || usage_die "library text exceeds 1000000 bytes"
+          [ "$_size" -eq "$(LC_ALL=C tr -d '\000' <"$_t" | wc -c)" ] || usage_die "library text contains NUL"
+          _raw=$(cat "$_t" && printf '.') || die 1 "cannot read library text"
+        else
+          _raw="${1:-}."
+        fi
+        [ -n "$(trim "${_raw%.}")" ] || usage_die "missing note or -"
+        _encoded=$(jstr "$_raw") || die 1 "cannot encode library text"
+        _text="${_encoded%.\"}\""
         post /api/library/capture "$(jobj workspace "$WS" project "$O_project" visibility "$_v" \
           title "$O_title" type "${O_type:-note}" source "$O_source" origin "${O_origin:-manual}" \
-          request_id "$O_request_id" content "$_text")"
+          request_id "$O_request_id" @content "$_text")"
         exit 0 ;;
       *) usage_die "unknown library command '$_sub'" ;;
     esac

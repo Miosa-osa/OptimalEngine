@@ -27,7 +27,7 @@ export function registerLibrary(server: McpServer): void {
     {...scope, type: z.string().optional(), after: z.string().optional()},
     async (p) => result(engine.library("documents",p)));
   server.tool("library_search", "Find quoted sections of selected references. Cite the returned revision and section. Include history only on request.",
-    {...scope, q: z.string().min(1).max(512), history: z.boolean().default(false)},
+    {...scope, q: z.string().min(1).max(512), mode: z.enum(["lexical", "hybrid", "semantic"]).optional(), history: z.boolean().default(false)},
     async (p) => result(engine.library("search",p)));
   server.tool("library_open", "Open a specific revision or cited section, even when the reference moved.",
     {...scope, revision_id: revision, section: section.optional()},

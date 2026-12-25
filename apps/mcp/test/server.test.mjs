@@ -292,9 +292,10 @@ test("library searches and Change Agent proposals use named scopes and expose no
     assert.ok(!names.includes("library_" + action));
   }
   const scope = {workspace: "default:sales", project:"routing", visibility: "team"};
-  await call("library_search", {...scope, q:"Where does a return go?"});
+  await call("library_search", {...scope, q:"Where does a return go?",mode:"semantic"});
   assert.equal(requests[0].path, "/api/library/search");
   assert.equal(requests[0].query.project, "routing");
+  assert.equal(requests[0].query.mode, "semantic");
   assert.equal(requests[0].query.visibility, "team");
   await call("library_open", {...scope, revision_id: "rev_one", section: 2});
   assert.equal(requests[0].path, "/api/library/revisions/rev_one");
