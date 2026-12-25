@@ -138,6 +138,25 @@ defmodule OptimalEngine.Embed.ChunkBackfillTest do
     end
   end
 
+  @tag :postgres_store
+  test "PostgreSQL keeps both scope predicates on the indexed chunk windows", ctx do
+    # A legacy workspace name can be shared. Give the planner competing
+    # rows for each predicate and let it choose the driving index.
+    for i <- 1..200 do
+      chunk!(ctx.tenant, ctx.other, "#{ctx.prefix}-outside#{i}", "Other workspace")
+      chunk!("default", ctx.ws, "#{ctx.prefix}-other#{i}", "Other tenant")
+    end
+
+    OptimalEngine.Test.IndexReads.analyze!(["chunks"])
+
+    for {sql, params} <- ChunkBackfill.window_statements(ctx.ws, tenant_id: ctx.tenant) do
+      plan = OptimalEngine.Test.IndexReads.plan(sql, params)
+      assert plan =~ ~r/Index Cond: .*(tenant_id|workspace_id) = /, plan
+      assert plan =~ "tenant_id = '#{ctx.tenant}'", plan
+      assert plan =~ "workspace_id = '#{ctx.ws}'", plan
+    end
+  end
+
   describe "embedder_healthy?/1" do
     test "a probe that fails once is tried again" do
       parent = self()

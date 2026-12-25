@@ -160,3 +160,9 @@ The scale test and standalone store proof now use the same per-run directory and
 Both wait for the child and remove their temporary data, including when a command exits with a failure.
 PostgreSQL cleanup starts its own driver when launched from a cold CLI.
 The ten-minute search and citation budget still starts at the import request.
+
+## Tenant embedding query plans
+
+The SQLite planner test uses EXPLAIN QUERY PLAN, a diagnostic that PostgreSQL rejects.
+The SQL census generator recorded the three new diagnostic statements for the workspace and tenant windows.
+A native PostgreSQL planner test now checks both predicates on the two indexed reads against data with competing tenants and workspaces.
