@@ -127,7 +127,7 @@ defmodule OptimalEngine.Identity.ACL do
   end
 
   @doc "Apply the same decision rules to ACL rows and memberships read inside one transaction."
-  def allowed_in_snapshot?(rows, principal, groups, permission)
+  def allowed_in_snapshot?(rows, principal, groups, permission, opts \\ [])
       when permission in [:read, :write] do
     entries =
       for [owner, group, perm] <- rows,
@@ -138,7 +138,7 @@ defmodule OptimalEngine.Identity.ACL do
       principal,
       MapSet.new(groups),
       rank(Atom.to_string(permission)),
-      absent_policy()
+      absent_policy(opts)
     )
   end
 

@@ -44,7 +44,17 @@ defmodule OptimalEngine.API.LibraryTest do
     Jason.decode!(response.resp_body)
   end
 
-  setup do
+  defp grant(ws, principal, project) do
+    assert :ok =
+             OptimalEngine.Identity.ACL.grant(%{
+               tenant_id: ws.tenant_id,
+               resource_uri: "optimal://#{ws.id}/library/#{project}",
+               principal_id: principal,
+               permission: :write
+             })
+  end
+
+  setup tags do
     slug = "library-#{System.unique_integer([:positive])}"
     {:ok, ws} = Workspace.create(%{name: "Operations", slug: slug})
     principal = "user:" <> slug
@@ -56,6 +66,7 @@ defmodule OptimalEngine.API.LibraryTest do
         display_name: "Test owner"
       })
 
+    unless tags[:ungranted], do: grant(ws, principal, "operations")
     %{ws: ws, token: key(ws, ["*"], principal: principal), principal: principal}
   end
 
@@ -91,7 +102,20 @@ defmodule OptimalEngine.API.LibraryTest do
     assert %{"section" => %{"text" => "# Finish\nCall dispatch."}} =
              call(ctx, :get, "revisions/" <> doc["revision_id"], %{"section" => "2"})
 
-    assert %{"documents" => []} = call(%{ctx | token: key(ctx.ws)}, :get, "documents")
+    call(%{ctx | token: key(ctx.ws)}, :get, "documents", %{}, 403)
+    colleague = "user:colleague-#{ctx.ws.slug}"
+
+    {:ok, _} =
+      OptimalEngine.Identity.Principal.upsert(%{
+        id: colleague,
+        kind: :user,
+        display_name: "Colleague"
+      })
+
+    grant(ctx.ws, colleague, "operations")
+    peer = %{ctx | token: key(ctx.ws, ["read"], principal: colleague)}
+    assert %{"documents" => []} = call(peer, :get, "documents")
+    call(peer, :get, "revisions/" <> doc["revision_id"], %{}, 404)
   end
 
   defp proposal(doc, source, fields \\ %{}) do
@@ -385,6 +409,7 @@ defmodule OptimalEngine.API.LibraryTest do
     assert hit["quote"] == "# Finish\nCall dispatch."
     assert hit["url"] =~ "/api/library/revisions/"
     refute hit["url"] =~ "token"
+    grant(ctx.ws, ctx.principal, "unrelated")
     assert call(ctx, :get, "search", Map.put(question, "project", "unrelated"))["hits"] == []
     draft = call(ctx, :post, "proposals", proposal(doc, source)) |> then(&approve(ctx, &1))
 
@@ -430,6 +455,8 @@ defmodule OptimalEngine.API.LibraryTest do
         })
       )
 
+    grant(ctx.ws, ctx.principal, "recipient")
+    grant(ctx.ws, ctx.principal, "other")
     recipient = %{"project" => "recipient", "visibility" => "team"}
     destination = call(ctx, :post, "identity", recipient)
 
@@ -554,7 +581,18 @@ defmodule OptimalEngine.API.LibraryTest do
     {:ok, workspace} =
       Workspace.create(%{slug: slug, name: "Operations", tenant_id: other, organization_id: org.id})
 
-    foreign = %{ws: workspace, token: key(workspace)}
+    remote_user = "user:#{other}"
+
+    {:ok, _} =
+      OptimalEngine.Identity.Principal.upsert(%{
+        id: remote_user,
+        kind: :user,
+        tenant_id: other,
+        display_name: "Remote operator"
+      })
+
+    grant(workspace, remote_user, "operations")
+    foreign = %{ws: workspace, token: key(workspace, ["*"], principal: remote_user)}
     local = call(foreign, :post, "capture", master(%{"content" => "Private local inventory."}))
     assert local["id"] != doc["id"]
     assert call(foreign, :get, "search", %{"q" => "routing"})["hits"] == []
@@ -582,6 +620,7 @@ defmodule OptimalEngine.API.LibraryTest do
 
     {:ok, sibling} = Workspace.create(%{slug: "sibling-#{slug}", name: "Sibling"})
     call(ctx, :get, "documents", %{"workspace" => sibling.id}, 403)
+    grant(sibling, ctx.principal, "operations")
     same_actor = %{ws: sibling, token: key(sibling, ["*"], principal: ctx.principal)}
     call(same_actor, :get, "revisions/" <> doc["revision_id"], %{}, 404)
     agent = "agent:#{slug}"
@@ -593,6 +632,7 @@ defmodule OptimalEngine.API.LibraryTest do
         display_name: "Change Agent"
       })
 
+    grant(ctx.ws, agent, "operations")
     acting = %{ctx | token: key(ctx.ws, ["*"], principal: agent)}
     call(acting, :post, "review", %{"request_id" => "agent-review"}, 403)
     call(acting, :post, "reference", %{"request_id" => "agent-edit"}, 403)
@@ -604,10 +644,9 @@ defmodule OptimalEngine.API.LibraryTest do
     end
 
     assert :ok =
-             OptimalEngine.Identity.ACL.grant(%{
+             OptimalEngine.Identity.ACL.deny(%{
                resource_uri: "optimal://#{ctx.ws.id}/library/operations",
-               principal_id: agent,
-               permission: :read
+               principal_id: ctx.principal
              })
 
     call(ctx, :get, "documents", %{}, 403)
@@ -649,6 +688,7 @@ defmodule OptimalEngine.API.LibraryTest do
        ctx do
     {doc, source} = capture_pair(ctx)
     call(ctx, :post, "proposals", proposal(doc, source))
+    grant(ctx.ws, ctx.principal, "untouched")
     other = call(ctx, :post, "capture", master(%{"project" => "untouched"}))
     plan = call(ctx, :get, "status")
 
@@ -720,6 +760,7 @@ defmodule OptimalEngine.API.LibraryTest do
     assert item["document_id"] == doc["id"]
     assert item["status"] == "pending"
     refute Map.has_key?(item, "content")
+    grant(ctx.ws, ctx.principal, "sibling")
     assert call(ctx, :get, "proposals", %{"project" => "sibling"})["proposals"] == []
     approve(ctx, pending)
     assert call(ctx, :get, "proposals")["proposals"] == []
@@ -753,6 +794,8 @@ defmodule OptimalEngine.API.LibraryTest do
         display_name: "Test"
       })
 
+    grant(ws, actor, "operations")
+    grant(ctx.ws, ctx.principal, "other")
     foreign = %{ws: ws, token: key(ws, ["*"], principal: actor)}
 
     register = fn team ->
@@ -806,6 +849,36 @@ defmodule OptimalEngine.API.LibraryTest do
     assert call(foreign, :get, "status")["documents"] == 0
   end
 
+  @tag :ungranted
+  test "local mode also requires an explicit project grant for every key and visibility", ctx do
+    prior = Application.get_env(:optimal_engine, :acl_absent)
+    Application.put_env(:optimal_engine, :acl_absent, :allow)
+    on_exit(fn -> Application.put_env(:optimal_engine, :acl_absent, prior) end)
+
+    for visibility <- ["private", "team"],
+        path <- ["status", "documents", "terms", "graph", "proposals"] do
+      call(ctx, :get, path, %{"visibility" => visibility}, 403)
+    end
+
+    call(ctx, :post, "capture", master(), 403)
+    call(ctx, :get, "search", %{"q" => "dispatch"}, 403)
+    # A deny for an unrelated person must not make this an open project.
+    assert :ok =
+             OptimalEngine.Identity.ACL.deny(%{
+               resource_uri: "optimal://#{ctx.ws.id}/library/operations",
+               principal_id: "user:elsewhere"
+             })
+
+    call(ctx, :get, "status", %{}, 403)
+
+    assert {:ok, [[0]]} =
+             OptimalEngine.Store.raw_query(
+               "SELECT count(*) FROM library_spaces WHERE workspace_id=?1",
+               [ctx.ws.id]
+             )
+  end
+
+  @tag :ungranted
   test "an authenticated deployment starts closed until an administrator explicitly grants a project",
        ctx do
     prior = Application.get_env(:optimal_engine, :acl_absent)
@@ -938,6 +1011,8 @@ defmodule OptimalEngine.API.LibraryTest do
 
     doc = call(ctx, :post, "capture", master())
     args = %{"revision_id" => doc["revision_id"], "request_id" => "e1"}
+    grant(ctx.ws, ctx.principal, "other")
+    grant(ctx.ws, ctx.principal, "another")
     call(ctx, :post, "embed", Map.put(args, "project", "other"), 404)
     assert %{"hits" => []} = call(ctx, :get, "search", %{"q" => "stockroom"})
     refute_received {:embedded, _, _}
@@ -984,6 +1059,7 @@ defmodule OptimalEngine.API.LibraryTest do
           kind: kind
         })
 
+      grant(ctx.ws, ctx.principal, slug)
       bind = %{"project" => slug, "node_id" => node.id, "request_id" => "bind-" <> slug}
 
       if kind == :person do

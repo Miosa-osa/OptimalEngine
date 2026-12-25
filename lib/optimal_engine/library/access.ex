@@ -134,7 +134,9 @@ defmodule OptimalEngine.Library.Access do
         []
       end
 
-    ACL.allowed_in_snapshot?(entries, s.actor, groups, permission)
+    # Every governed project requires an explicit grant, even on a personal
+    # Engine whose legacy workspace resources allow an absent ACL.
+    ACL.allowed_in_snapshot?(entries, s.actor, groups, permission, absent: :deny)
   end
 
   def valid_slug?(s),

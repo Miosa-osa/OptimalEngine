@@ -46,9 +46,23 @@ defmodule OptimalEngine.API.LibraryPageTest do
         slug: "lib-page-#{System.unique_integer([:positive])}"
       })
 
+    reader = "user:#{ws.slug}"
+
+    {:ok, _} =
+      OptimalEngine.Identity.Principal.upsert(%{id: reader, kind: :user, display_name: "Reader"})
+
+    :ok =
+      OptimalEngine.Identity.ACL.grant(%{
+        resource_uri: "optimal://#{ws.id}/library/ops",
+        permission: :read,
+        principal_id: reader,
+        tenant_id: ws.tenant_id
+      })
+
     {:ok, %{key: key}} =
       OptimalEngine.Auth.ApiKey.mint(%{
         name: "Page reader",
+        principal_id: reader,
         scopes: ["read"],
         workspace_scope: [ws.id],
         tenant_id: ws.tenant_id,
