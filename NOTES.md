@@ -198,3 +198,9 @@ This transaction only records usage.
 It cannot grant a request or change the isolation level of the import.
 The same import completed with all sampled citations and no exhausted activity retries.
 A row contention regression waits for an actual blocked write and verifies the edit, timestamp and retry count.
+
+## Recovery tests on busy machines
+
+The scheduler test now finishes the boot install before removing its trigger and releases the writer after the blocked install returns.
+The injected timeout ends before the recovery probe.
+The installer test releases the held lock at the first wait, so archive verification time cannot preempt the check.
