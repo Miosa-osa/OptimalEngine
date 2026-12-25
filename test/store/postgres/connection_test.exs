@@ -610,6 +610,27 @@ defmodule OptimalEngine.Store.Postgres.ConnectionTest do
       assert detail =~ "gave up after 25 attempts"
     end
 
+    test "a serializable write can outlast a long overlapping writer inside its retry budget", %{
+      pool: pool
+    } do
+      # Reproduce the window a busy server held during a 10,050-row evidence
+      # append. Use a real PostgreSQL abort and keep unrelated work unblocked.
+      :rand.seed(:exsss, {27, 15, 44})
+      until_ms = System.monotonic_time(:millisecond) + 12_000
+
+      assert {:ok, %{rows: [[1]]}} =
+               Connection.transaction(
+                 pool,
+                 fn txn ->
+                   conflicts = if System.monotonic_time(:millisecond) < until_ms, do: 1000, else: 0
+                   Connection.txn_query(txn, "SELECT conflict_until('40001', ?1)", [conflicts])
+                 end,
+                 30_000
+               )
+
+      assert_received {:retried, 8, %{scope: :transaction, reason: :serialization_failure}}
+    end
+
     test "a transaction stops at its deadline", %{pool: pool} do
       started = System.monotonic_time(:millisecond)
 
