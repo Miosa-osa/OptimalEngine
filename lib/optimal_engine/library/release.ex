@@ -18,7 +18,7 @@ defmodule OptimalEngine.Library.Release do
     with {:ok, :ok} <- guarded(fn -> Access.human!(s, "library:publish") end),
          {:ok, key} <- signer(s) do
       case op do
-        :identity -> {:ok, identity(s, key)}
+        :identity -> Repository.read(s, fn _ -> identity(s, key) end)
         :plan -> Repository.read(s, &plan(&1, p, key))
         :release -> Repository.write(s, "release", p, &publish(&1, p, key))
         :receive -> Repository.write(s, "receive", p, &accept(&1, p, key))

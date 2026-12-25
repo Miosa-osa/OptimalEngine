@@ -4830,6 +4830,7 @@ defmodule OptimalEngine.API.Router do
   post("/api/library/facts", do: LibraryAPI.handle(conn, :fact))
   post("/api/library/retract", do: LibraryAPI.handle(conn, :retract))
   get("/api/library/graph", do: LibraryAPI.handle(conn, :graph))
+  post("/api/library/access", do: LibraryAPI.handle(conn, :access))
   post("/api/library/bind", do: LibraryAPI.handle(conn, :bind))
   get("/api/library/status", do: LibraryAPI.handle(conn, :status))
   get("/api/library/search", do: LibraryAPI.handle(conn, :search))

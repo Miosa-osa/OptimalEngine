@@ -143,6 +143,9 @@ defmodule OptimalEngine.API.PermissionPlug do
     mutation = method not in ["GET", "HEAD", "OPTIONS"]
 
     cond do
+      mutation and path == "/api/library/access" ->
+        "admin"
+
       mutation and path in ["/api/library/review", "/api/library/reference"] ->
         "library:review"
 

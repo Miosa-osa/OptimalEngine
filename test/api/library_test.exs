@@ -805,4 +805,54 @@ defmodule OptimalEngine.API.LibraryTest do
     call(ctx, :post, "capture", master(), 403)
     assert call(foreign, :get, "status")["documents"] == 0
   end
+
+  test "an authenticated deployment starts closed until an administrator explicitly grants a project",
+       ctx do
+    prior = Application.get_env(:optimal_engine, :acl_absent)
+    Application.put_env(:optimal_engine, :acl_absent, :deny)
+    on_exit(fn -> Application.put_env(:optimal_engine, :acl_absent, prior) end)
+
+    regular = %{
+      ctx
+      | token: key(ctx.ws, ["read", "write", "library:manage"], principal: ctx.principal)
+    }
+
+    op = %{ctx | token: key(ctx.ws)}
+
+    grant = %{
+      "principal_id" => ctx.principal,
+      "request_id" => "grant",
+      "reason" => "Review project",
+      "permission" => "read",
+      "expected_permission" => "absent"
+    }
+
+    call(regular, :get, "status", %{}, 403)
+    call(regular, :post, "access", grant, 403)
+    call(op, :post, "access", %{grant | "principal_id" => "user:missing"}, 404)
+    assert call(op, :post, "access", grant)["permission"] == "read"
+    assert call(op, :post, "access", grant)["permission"] == "read"
+    assert call(regular, :get, "status")["documents"] == 0
+    call(regular, :post, "capture", master(), 403)
+    call(regular, :get, "status", %{"project" => "other"}, 403)
+    call(op, :post, "access", %{grant | "request_id" => "race", "permission" => "write"}, 409)
+
+    call(op, :post, "access", %{
+      grant
+      | "expected_permission" => "read",
+        "request_id" => "grant-write",
+        "permission" => "write"
+    })
+
+    call(regular, :post, "capture", master())
+
+    call(op, :post, "access", %{
+      grant
+      | "expected_permission" => "write",
+        "request_id" => "block",
+        "permission" => "deny"
+    })
+
+    call(regular, :get, "status", %{}, 403)
+  end
 end

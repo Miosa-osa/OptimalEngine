@@ -114,7 +114,54 @@ defmodule OptimalEngine.Library.Repository do
       ])
     end
 
+    Access.authorize!(q)
     Map.put(q, :node, node)
+  end
+
+  # Set only the direct project grant. A deny from a group still wins.
+  # The acting administrator owns the receipt, never the recipient's shelf.
+  def set_access(%{scope: s} = q, p) do
+    check(s.permission == :manage_access, :forbidden)
+    target = text(p["principal_id"])
+    reason = text(p["reason"], 2048)
+    permission = p["permission"]
+    check(permission in ~w(read write deny), :invalid_permission)
+    one(q, "SELECT id FROM principals WHERE tenant_id=?1 AND id=?2", [s.tenant, target])
+    args = [s.tenant, Access.uri(s), target]
+
+    previous =
+      case rows(
+             q,
+             "SELECT DISTINCT permission FROM acls WHERE tenant_id=?1 AND resource_uri=?2 AND principal_id=?3 AND group_id IS NULL",
+             args
+           ) do
+        [] -> "absent"
+        [[v]] when v in ~w(read write deny) -> v
+        _ -> fail(:conflict)
+      end
+
+    check(previous == p["expected_permission"], :conflict)
+
+    execute(
+      q,
+      "DELETE FROM acls WHERE tenant_id=?1 AND resource_uri=?2 AND principal_id=?3 AND group_id IS NULL",
+      args
+    )
+
+    execute(
+      q,
+      "INSERT INTO acls (tenant_id,resource_uri,principal_id,permission) VALUES (?1,?2,?3,?4)",
+      args ++ [permission]
+    )
+
+    receipt = %{
+      "principal_id" => target,
+      "permission" => permission,
+      "previous" => previous,
+      "sequence" => q.seq
+    }
+
+    {nil, Map.put(receipt, "reason", reason), receipt}
   end
 
   defp active_node?(%{scope: s} = q, id) do

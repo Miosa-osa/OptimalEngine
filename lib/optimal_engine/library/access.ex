@@ -18,20 +18,27 @@ defmodule OptimalEngine.Library.Access do
     :actor,
     :owner,
     :classification,
+    :permission,
     :id,
     :kind,
     :grants
   ]
   defstruct @enforce_keys
 
-  def from_conn(conn, params) do
+  def from_conn(conn, params, op) do
     key = conn.assigns[:current_api_key]
     ws = conn.assigns[:workspace_id]
     tenant = conn.assigns[:current_tenant]
     visibility = params["visibility"] || "private"
     project = params["project"]
     actor = Actor.of(conn)
-    permission = if conn.method == "GET", do: :read, else: :write
+
+    permission =
+      cond do
+        op == :access -> :manage_access
+        conn.method == "GET" -> :read
+        true -> :write
+      end
 
     with true <- key != nil || {:error, :key_required},
          true <-
@@ -51,12 +58,7 @@ defmodule OptimalEngine.Library.Access do
              &Map.has_key?(params, &1)
            ) || {:error, :invalid_scope},
          true <- kind(key, tenant) != :unknown || {:error, :forbidden},
-         true <- readable?(conn, key, ws) || {:error, :forbidden},
-         true <-
-           ACL.can?(actor, "optimal://#{ws}/library/#{project}", permission,
-             tenant_id: tenant,
-             absent: ACL.absent_policy()
-           ) || {:error, :forbidden} do
+         true <- readable?(conn, key, ws) || {:error, :forbidden} do
       owner = if visibility == "team", do: "", else: actor
       id = CanonicalJSON.hash([tenant, org, ws, project, visibility, owner])
 
@@ -67,6 +69,7 @@ defmodule OptimalEngine.Library.Access do
          workspace: ws,
          project: project,
          actor: actor,
+         permission: permission,
          visibility: visibility,
          owner: owner,
          classification: AuthorityPlug.data_class(ws),
@@ -82,6 +85,39 @@ defmodule OptimalEngine.Library.Access do
       _ ->
         {:error, :not_found}
     end
+  end
+
+  def uri(s), do: "optimal://#{s.workspace}/library/#{s.project}"
+
+  # Resolve the project ACL inside the same transaction or snapshot used
+  # for data. A failed grant lookup must not become an absent ACL.
+  def authorize!(%{scope: %{permission: :manage_access} = s}) do
+    OptimalEngine.Library.Repository.check(
+      s.visibility == "private" and s.kind in [:key, :user] and
+        ("admin" in s.grants or "*" in s.grants),
+      :forbidden
+    )
+  end
+
+  def authorize!(%{scope: s} = q) do
+    alias OptimalEngine.Library.Repository
+
+    entries =
+      Repository.rows(
+        q,
+        "SELECT principal_id,group_id,permission FROM acls WHERE tenant_id=?1 AND resource_uri=?2",
+        [s.tenant, uri(s)]
+      )
+
+    groups =
+      if Enum.any?(entries, fn [_, g, _] -> is_binary(g) end) do
+        Repository.rows(q, "SELECT group_id FROM principal_groups WHERE principal_id=?1", [s.actor])
+        |> Enum.map(&hd/1)
+      else
+        []
+      end
+
+    Repository.check(ACL.allowed_in_snapshot?(entries, s.actor, groups, s.permission), :forbidden)
   end
 
   def valid_slug?(s),

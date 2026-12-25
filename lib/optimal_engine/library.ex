@@ -16,6 +16,10 @@ defmodule OptimalEngine.Library do
   def run(scope, :fact, p), do: Repository.write(scope, "fact", p, &Graph.assert_fact(&1, p))
   def run(scope, :retract, p), do: Repository.write(scope, "retract", p, &Graph.retract(&1, p))
   def run(scope, :graph, p), do: Repository.read(scope, &Graph.get(&1, p))
+
+  def run(scope, :access, p),
+    do: Repository.write(scope, "access", p, &Repository.set_access(&1, p))
+
   def run(scope, :bind, p), do: Repository.write(scope, "bind", p, &Repository.bind(&1, p))
   def run(scope, :status, _p), do: Repository.read(scope, &Search.status/1)
   def run(scope, :search, p), do: Search.search(scope, p)

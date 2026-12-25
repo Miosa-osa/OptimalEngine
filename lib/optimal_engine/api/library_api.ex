@@ -7,7 +7,7 @@ defmodule OptimalEngine.API.LibraryAPI do
   def handle(conn, op) do
     input = if conn.method == "GET", do: conn.query_params, else: conn.body_params
 
-    with {:ok, scope} <- Access.from_conn(conn, input),
+    with {:ok, scope} <- Access.from_conn(conn, input, op),
          {:ok, result} <- Library.run(scope, op, input) do
       reply(conn, 200, result)
     else
