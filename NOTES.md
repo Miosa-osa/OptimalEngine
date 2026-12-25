@@ -85,3 +85,10 @@ The release and mix backfill boot the full application (HTTP listener, triple st
 - 2026-12-25 - Project grants for the governed library are explicit on local and authenticated Engines, even when older resources allow access without an ACL.
   Multi-project questions reopen each reported citation under its own project grant and verify the exact section bytes.
   The lifecycle benchmark separates the time to record a proposal, approve a revision and make its citation searchable.
+
+## Bounded SQLite readers for short library queries
+
+An isolated 25-owner workload showed SQLite repeatedly opening the schema while answering short reads.
+Two supervised read-only connections now start a new deferred transaction per checkout so permission checks and returned rows agree within a request.
+Long reads retain independent connections, and PostgreSQL retains its repeatable-read pool.
+Replay the burst and full workloads with `benchmarks/scripts/library_isolation_load.py` on disposable Engines before promotion.

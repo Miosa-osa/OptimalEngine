@@ -23,7 +23,56 @@ defmodule OptimalEngine.Store.ReadSnapshot do
 
   @busy_timeout_ms 5_000
 
+  @opaque interactive_reader :: {:pooled, DBConnection.t()} | {:postgres, term()}
   @opaque t :: {:snapshot, reference()} | {:postgres, term()}
+
+  @doc false
+  def child_spec(opts) do
+    %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}, type: :supervisor}
+  end
+
+  @doc false
+  def start_link(_opts) do
+    if OptimalEngine.Store.selected?(@postgres) do
+      :ignore
+    else
+      # Opening the full schema on every request contends on SQLite's parser
+      # and allocator under load. Keep only the connections warm. A fresh
+      # deferred transaction binds the scope checks and reads on each checkout.
+      Exqlite.start_link(
+        name: __MODULE__,
+        database: Application.fetch_env!(:optimal_engine, :db_path),
+        mode: :readonly,
+        busy_timeout: @busy_timeout_ms,
+        pool_size: 2,
+        queue_target: 250,
+        default_transaction_mode: :deferred
+      )
+    end
+  end
+
+  @doc """
+  Short, query-only snapshots for interactive requests. Long scans and
+  streams use `run/1` so they cannot occupy an interactive reader.
+  """
+  @spec interactive((interactive_reader() -> result)) :: result | {:error, term()}
+        when result: term()
+  def interactive(fun) when is_function(fun, 1) do
+    if OptimalEngine.Store.selected?(@postgres) do
+      run(fun)
+    else
+      pooled(fun)
+    end
+  end
+
+  defp pooled(fun) do
+    case Exqlite.transaction(__MODULE__, &fun.({:pooled, &1}), timeout: 15_000) do
+      {:ok, result} -> result
+      {:error, _} -> {:error, :storage_failure}
+    end
+  rescue
+    _ in [DBConnection.ConnectionError, Exqlite.Error] -> {:error, :storage_failure}
+  end
 
   @doc """
   Runs `fun` with a snapshot of the database and returns what it returns. The
@@ -56,10 +105,18 @@ defmodule OptimalEngine.Store.ReadSnapshot do
   end
 
   @doc "Runs a query in the snapshot and returns every row."
-  @spec query(t(), String.t(), [term()]) :: {:ok, [[term()]]} | {:error, term()}
+  @spec query(t() | interactive_reader(), String.t(), [term()]) ::
+          {:ok, [[term()]]} | {:error, term()}
   def query(snapshot, sql, params \\ [])
 
   def query({:postgres, txn}, sql, params), do: @postgres.txn_query(txn, sql, params)
+
+  def query({:pooled, conn}, sql, params) do
+    case Exqlite.query(conn, sql, params) do
+      {:ok, %{rows: rows}} -> {:ok, rows}
+      {:error, _} -> {:error, :storage_failure}
+    end
+  end
 
   def query({:snapshot, db}, sql, params) do
     with {:ok, stmt} <- Exqlite.Sqlite3.prepare(db, sql) do

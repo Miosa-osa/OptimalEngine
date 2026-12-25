@@ -54,7 +54,7 @@ defmodule OptimalEngine.Library.Repository do
   end
 
   def read(scope, fun) do
-    ReadSnapshot.run(fn reader ->
+    ReadSnapshot.interactive(fn reader ->
       guarded(fn ->
         q = %{reader: reader, scope: scope, space: scope.id}
         fun.(valid_scope(q))
