@@ -150,7 +150,7 @@ defmodule OptimalEngine.Signal.TaxonomyGenreAlignmentTest do
          }, "report"},
         {%{
            "workspace" => ctx.workspace,
-           "title" => "ClinicIQ Service Agreement",
+           "title" => "Northwind Service Agreement",
            "text" => "This service agreement outlines deliverables and payment milestones.",
            "write_files" => false
          }, "contract"},
@@ -162,7 +162,7 @@ defmodule OptimalEngine.Signal.TaxonomyGenreAlignmentTest do
          }, "brief"},
         {%{
            "workspace" => ctx.workspace,
-           "title" => "Agency MIOSA Weekly Meeting",
+           "title" => "Example Agency Weekly Meeting",
            "text" => "Reviewed client onboarding timeline and open account renewals.",
            "write_files" => false
          }, "transcript"}
