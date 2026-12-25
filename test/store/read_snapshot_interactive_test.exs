@@ -23,29 +23,45 @@ defmodule OptimalEngine.Store.ReadSnapshotInteractiveTest do
   end
 
   test "a reader cannot write and a checkout after an exception sees the latest commit" do
-    if Store.selected?(Store.SQLite) do
-      :ok = Store.raw_execute("CREATE TABLE short_read_test (n INTEGER)")
-      on_exit(fn -> Store.raw_execute("DROP TABLE IF EXISTS short_read_test") end)
-      :ok = Store.raw_execute("INSERT INTO short_read_test VALUES (10)")
-      query = "SELECT n FROM short_read_test"
+    tenant = "reader-#{System.unique_integer([:positive])}"
 
-      assert {:error, _} =
-               ReadSnapshot.interactive(fn reader ->
-                 ReadSnapshot.query(reader, "UPDATE short_read_test SET n=22")
-               end)
+    :ok =
+      Store.raw_execute("INSERT INTO authority_settings (tenant_id,mode) VALUES (?1,'off')", [
+        tenant
+      ])
 
-      assert_raise RuntimeError, "cancelled", fn ->
-        ReadSnapshot.interactive(fn reader ->
-          assert {:ok, [[10]]} = ReadSnapshot.query(reader, query)
-          :ok = Store.raw_execute("UPDATE short_read_test SET n=20")
-          assert {:ok, [[10]]} = ReadSnapshot.query(reader, query)
-          raise "cancelled"
-        end)
-      end
+    on_exit(fn ->
+      Store.raw_execute("DELETE FROM authority_settings WHERE tenant_id=?1", [tenant])
+    end)
 
-      for _ <- 1..5 do
-        assert {:ok, [[20]]} = ReadSnapshot.interactive(&ReadSnapshot.query(&1, query))
-      end
+    query = "SELECT mode FROM authority_settings WHERE tenant_id=?1"
+
+    assert {:error, _} =
+             ReadSnapshot.interactive(fn reader ->
+               ReadSnapshot.query(
+                 reader,
+                 "UPDATE authority_settings SET mode='enforce' WHERE tenant_id=?1",
+                 [tenant]
+               )
+             end)
+
+    assert_raise RuntimeError, "cancelled", fn ->
+      ReadSnapshot.interactive(fn reader ->
+        assert {:ok, [["off"]]} = ReadSnapshot.query(reader, query, [tenant])
+
+        :ok =
+          Store.raw_execute("UPDATE authority_settings SET mode='observe' WHERE tenant_id=?1", [
+            tenant
+          ])
+
+        assert {:ok, [["off"]]} = ReadSnapshot.query(reader, query, [tenant])
+        raise "cancelled"
+      end)
+    end
+
+    for _ <- 1..5 do
+      assert {:ok, [["observe"]]} =
+               ReadSnapshot.interactive(&ReadSnapshot.query(&1, query, [tenant]))
     end
   end
 end

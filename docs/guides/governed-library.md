@@ -91,6 +91,9 @@ Each relative folder is resolved under the manifest directory.
 The file must contain original UTF-8 Markdown or plain text.
 Symlinks, hard links, traversal, hidden paths and generated overview files are rejected.
 Use up to 1,000,000 bytes per source and 128,000,000 per batch.
+Each source or proposed edit can have up to 1,024 sections.
+Lines beginning with one to six number signs followed by a space or tab start a section, and text before the first such line counts as one section.
+Split a longer file before enrollment or review.
 
 ```json
 {

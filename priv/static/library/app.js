@@ -154,6 +154,9 @@ async function api(path, fields = {}, method = "GET") {
   const response = await fetch(url, options);
   const result = await response.json();
   if (!response.ok) {
+    if (result.error === "too_many_sections") {
+      throw new Error("Split this document into files of up to 1,024 sections each.");
+    }
     const code = String(result.error || response.status).replaceAll("_", " ");
     throw new Error(
       (messages[response.status] || "Check the information you entered.") + " (" + code + ")"

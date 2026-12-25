@@ -42,6 +42,7 @@ defmodule OptimalEngine.Library.ChangeAgent do
       end
 
     check(body != parent["content"], :no_change)
+    Documents.section_texts(body)
 
     data = %{
       "parent_id" => parent["revision_id"],

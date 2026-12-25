@@ -10,6 +10,7 @@ defmodule OptimalEngine.Library.Documents do
 
   @kinds ~w(note conversation playbook report action-item reference decision source)
   @origins ~w(file voice connector api manual)
+  @max_sections 1024
   @doc_columns "id,title,kind,master_id,reference_id,metadata,created_at"
   def kinds, do: @kinds
 
@@ -249,9 +250,17 @@ defmodule OptimalEngine.Library.Documents do
 
   def section!(_, _), do: fail(:invalid_section)
 
+  # Stop at the first extra section. A proposal must be indexable before
+  # someone is asked to review it, with the same limit as a direct capture.
+  def section_texts(body) do
+    parts = String.split(body, ~r/(?=^\#{1,6}[ \t]+)/m, trim: true, parts: @max_sections + 1)
+    check(length(parts) <= @max_sections, :too_many_sections)
+    parts
+  end
+
   def sections(body) do
     body
-    |> String.split(~r/(?=^\#{1,6}[ \t]+)/m, trim: true)
+    |> section_texts()
     |> Enum.with_index(1)
     |> Enum.map(fn {s, n} -> %{"number" => n, "text" => s, "digest" => digest(s)} end)
   end

@@ -92,3 +92,10 @@ An isolated 25-owner workload showed SQLite repeatedly opening the schema while 
 Two supervised read-only connections now start a new deferred transaction per checkout so permission checks and returned rows agree within a request.
 Long reads retain independent connections, and PostgreSQL retains its repeatable-read pool.
 Replay the burst and full workloads with `benchmarks/scripts/library_isolation_load.py` on disposable Engines before promotion.
+
+## Intake and review consistency
+
+Indexing, proposal review and enrollment must agree on the 1,024-section boundary, including the initial text before a heading.
+An oversized document is rejected during intake without consuming its request ID or leaving a proposal that cannot be approved.
+The SQL census checks fixture statements against a real PostgreSQL schema, so the snapshot test uses a unique, temporary row in a shared table and runs on both adapters.
+Run `benchmarks/scripts/library_vocabulary.py` to verify scoped aliases, pinned citations and retractions across all five origin values.

@@ -8,17 +8,13 @@ defmodule OptimalEngine.Library.Search do
   import OptimalEngine.Library.Repository
 
   @stop ~w(a an and are as at by can did do does for from how i in is it me my of on or our please should tell that the this to was what when where which who why with would you)
-  @max_sections 1024
 
   def index(q, rev, title, body) do
-    parts = Documents.sections(body)
-    check(length(parts) <= @max_sections, :too_many_sections)
-
-    for part <- parts do
+    for {part, number} <- Enum.with_index(Documents.section_texts(body), 1) do
       execute(
         q,
         "INSERT INTO library_sections(id,revision_id,section_no,title,content) VALUES(?1,?2,?3,?4,?5)",
-        [id("section"), rev, part["number"], title, part["text"]]
+        [id("section"), rev, number, title, part]
       )
     end
 

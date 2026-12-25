@@ -20,6 +20,7 @@ from urllib import error, parse, request
 LIMIT = 1_000_000
 BATCH = 128_000_000
 SLUG = re.compile("[a-z0-9]+(?:-[a-z0-9]+)*")
+HEADING = re.compile(r"^#{1,6}[ \t]+", re.MULTILINE)
 
 
 def require(ok, problem):
@@ -157,6 +158,13 @@ def read_source(root, folder, source):
     )
     text = raw.decode("utf-8")
     require(text.strip(), "Source has no text")
+    # Preserve the Engine's ordinal sections, including a preface if present.
+    sections = 0 if HEADING.match(text) else 1
+    for _ in HEADING.finditer(text):
+        sections += 1
+        require(
+            sections <= 1024, "Split the document into files of at most 1,024 sections"
+        )
     return text, (info.st_dev, info.st_ino)
 
 

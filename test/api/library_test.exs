@@ -163,6 +163,23 @@ defmodule OptimalEngine.API.LibraryTest do
     })
   end
 
+  test "unindexable text never consumes a request, queue entry or revision", ctx do
+    content = String.duplicate("# Heading\n", 1_025)
+    rejected = master(%{"content" => content})
+    assert %{"error" => "too_many_sections"} = call(ctx, :post, "capture", rejected, 422)
+    assert %{"sequence" => 0, "documents" => 0} = call(ctx, :get, "status")
+
+    {doc, source} = capture_pair(ctx)
+    invalid = proposal(doc, source, %{"content" => content})
+    assert %{"error" => "too_many_sections"} = call(ctx, :post, "proposals", invalid, 422)
+    assert %{"proposals" => 0, "sequence" => 2, "revisions" => 2} = call(ctx, :get, "status")
+
+    valid = proposal(doc, source, %{"content" => String.duplicate("# Heading\n", 1_024)})
+    pending = call(ctx, :post, "proposals", valid)
+    assert %{"status" => "pending"} = pending
+    assert pending == call(ctx, :post, "proposals", valid)
+  end
+
   test "Change Agent reviews a pinned source, keeps a fixed master, rejects stale branches and restores by compensation",
        ctx do
     {doc, source} = capture_pair(ctx)

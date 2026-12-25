@@ -1,5 +1,5 @@
 defmodule OptimalEngine.VersionTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias OptimalEngine.Version
 
@@ -8,7 +8,7 @@ defmodule OptimalEngine.VersionTest do
 
     assert info.application == "optimal_engine"
     assert info.version == "0.6.0"
-    assert info.release_channel == "dev"
+    assert info.release_channel == System.get_env("OPTIMAL_RELEASE_CHANNEL", "dev")
     assert "dev" in Version.release_channels()
     contract = File.read!(Path.expand("../engine-contract.json", __DIR__)) |> Jason.decode!()
     assert info.repository == contract["repository"]

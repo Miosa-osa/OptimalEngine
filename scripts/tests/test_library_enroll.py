@@ -316,6 +316,18 @@ class Enrollment(unittest.TestCase):
                 self.scan()
             self.status[name] = prev
 
+    def test_plan_checks_the_section_budget_before_any_write(self):
+        for header in ["# Heading\n", "######\tHeading\r\n"]:
+            self.source.write_text(header * 1024)
+            self.scan()
+            self.source.write_text("Preface\n" + header * 1024)
+            with self.assertRaisesRegex(ValueError, "1,024 sections"):
+                self.scan()
+            self.source.write_text(header * 1025)
+            with self.assertRaisesRegex(ValueError, "1,024 sections"):
+                self.scan()
+        self.client.write.assert_not_called()
+
     def test_crlf_is_preserved_and_unchanged_file_is_a_noop(self):
         first = self.scan()
         self.client.write.return_value = {

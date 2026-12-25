@@ -28,6 +28,7 @@ Give the inventory test a third clean store and change `OPTIMAL_BENCH_KEY` to th
 | Script under `benchmarks/scripts` | Arguments | Proof |
 | --- | --- | --- |
 | `library_benchmark.py` | `--disposable --port 14321 --size 96` | Repeat a common source workload on the old and new versions and compare identical corpus digests. |
+| `library_vocabulary.py` | `--disposable --port 14321 --expect-commit <full-sha>` | Replay aliases across five synthetic workspaces and origin types, reject conflicting labels, verify the cited section, then retract a fact and replay its earlier state. |
 | `library_isolation_load.py` | `--disposable --port 14321 --expect-commit <full-sha> --store sqlite` | Test 25 private owners in one project with the same source paths and queries, then verify revision and section digests. |
 | `library_acceptance.py` | `--disposable --private-port 14321 --team-port 14322 --size 2500` | Measure ingestion, exact retrieval and citation reopening, then verify private and team isolation across a transfer. |
 | `library_lifecycle.py` | `--disposable --port 14321 --size 48` | Time a transcript, a proposed change, its review and the selection of a new reference, then check the old citation and historical reference. |
