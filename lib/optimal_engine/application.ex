@@ -108,6 +108,7 @@ defmodule OptimalEngine.Application do
 
       # ── Core engine (SQLite-backed, must start first) ─────────────────────
       OptimalEngine.Store,
+      OptimalEngine.Sync.SealQueue,
       # Health, collections and count comparisons of the Qdrant projection.
       OptimalEngine.Storage.Qdrant.Projection,
       unfinished_imports_child(),

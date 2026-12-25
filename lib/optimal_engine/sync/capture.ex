@@ -497,7 +497,9 @@ defmodule OptimalEngine.Sync.Capture do
     # Two seals in one Engine would seal the same captured rows at once: on
     # SQLite the single writer orders them, on PostgreSQL one of the two would
     # abort and run again, and under a steady stream of seals keep aborting.
-    :global.trans({{__MODULE__, :seal}, self()}, fn -> seal_backlog(0) end, [node()])
+    OptimalEngine.Sync.SealQueue.run(fn ->
+      :global.trans({{__MODULE__, :seal}, self()}, fn -> seal_backlog(0) end, [node()])
+    end)
   end
 
   # A batch is at most @seal_batch rows; sealing goes on until the backlog is
