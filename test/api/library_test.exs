@@ -855,4 +855,22 @@ defmodule OptimalEngine.API.LibraryTest do
 
     call(regular, :get, "status", %{}, 403)
   end
+
+  test "enrollment can distinguish an empty private inventory from a replicating workspace", ctx do
+    assert %{"documents" => 0, "workspace_sync_enabled" => false, "sync" => false} =
+             call(ctx, :get, "status")
+
+    assert {:ok, _} = OptimalEngine.Sync.enable(ctx.ws.tenant_id, ctx.ws.id, ctx.principal)
+    assert %{"workspace_sync_enabled" => true, "sync" => false} = call(ctx, :get, "status")
+    call(ctx, :post, "capture", master(%{"require_local_workspace" => true}), 409)
+    call(ctx, :post, "capture", master())
+    assert {:ok, _} = OptimalEngine.Sync.Capture.seal()
+    batch = OptimalEngine.Sync.changes(ctx.ws.tenant_id, ctx.ws.id, since: 0)
+    refute Jason.encode!(batch) =~ "Check inventory"
+
+    refute Enum.any?(
+             OptimalEngine.Portability.WorkspaceBundle.exportable_tables(),
+             &String.starts_with?(&1, "library_")
+           )
+  end
 end

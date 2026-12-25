@@ -68,8 +68,13 @@ defmodule OptimalEngine.Library.Search do
       "pending" => pending,
       "proposals" => props,
       "mode" => "lexical",
+      "workspace_sync_enabled" => workspace_sync?(q),
       "sync" => false
     })
+  end
+
+  def workspace_sync?(q) do
+    rows(q, "SELECT 1 FROM sync_workspaces WHERE workspace_id=?1", [q.scope.workspace]) != []
   end
 
   def search(scope, p) do

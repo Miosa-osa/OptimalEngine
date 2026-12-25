@@ -202,6 +202,14 @@ defmodule OptimalEngine.Library.Repository do
       guarded(fn ->
         q = %{tx: tx, scope: s, space: s.id}
         q = valid_scope(q)
+
+        if input["require_local_workspace"] == true do
+          check(not OptimalEngine.Library.Search.workspace_sync?(q), :conflict)
+        end
+
+        check(input["expected_node_id"] in [nil, q.node], :conflict)
+        check(input["expected_classification"] in [nil, s.classification], :conflict)
+        check(input["expected_owner"] in [nil, s.owner], :conflict)
         request = digest(text(input["request_id"], 128))
         hash = CanonicalJSON.hash([op, Map.drop(input, ~w(actor_id tenant tenant_id))])
 
