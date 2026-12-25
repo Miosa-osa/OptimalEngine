@@ -44,6 +44,17 @@ defmodule OptimalEngine.Embed.ChunkBackfillTest do
     assert {:ok, %{missing: 1}} = ChunkBackfill.status(workspace_id: ctx.other)
   end
 
+  test "tenant and workspace filters intersect for pending, count and resume", ctx do
+    chunk!("default", ctx.ws, "#{ctx.prefix}-foreign", "Separate owner")
+    scope = [tenant_id: ctx.tenant, workspace_id: ctx.ws, window: 1]
+    assert {:ok, %{missing: 1}} = ChunkBackfill.status(scope)
+    assert {:ok, [ws]} = ChunkBackfill.pending_workspaces(scope)
+    assert ws == ctx.ws
+    assert {:ok, %{embedded: 1, remaining: 0}} = ChunkBackfill.run(scope ++ [embed: stub(self())])
+    assert {:ok, []} = ChunkBackfill.pending_workspaces(scope)
+    assert {:ok, %{missing: 1}} = ChunkBackfill.status(workspace_id: ctx.ws, tenant_id: "default")
+  end
+
   test "chunks without an embedding are embedded once, in their own tenant and workspace",
        ctx do
     assert {:ok, %{embedded: 2, failed: 0, remaining: 0, next: nil}} =
@@ -111,6 +122,18 @@ defmodule OptimalEngine.Embed.ChunkBackfillTest do
         "idx_chunks_workspace_id",
         ~r/SEARCH (c|chunks) USING (COVERING )?INDEX idx_chunks_workspace_id/,
         "workspace_id"
+      )
+    end
+  end
+
+  @tag :sqlite_store
+  test "both tenant window queries seek directly into the requested scope", ctx do
+    for {sql, params} <- ChunkBackfill.window_statements(ctx.ws, tenant_id: ctx.tenant) do
+      OptimalEngine.Test.IndexReads.assert_uses_index(
+        sql,
+        params,
+        "idx_chunks_tenant_workspace_id",
+        ~r/SEARCH c USING (COVERING )?INDEX idx_chunks_tenant_workspace_id \(tenant_id=\? AND workspace_id=\? AND id>\?/
       )
     end
   end

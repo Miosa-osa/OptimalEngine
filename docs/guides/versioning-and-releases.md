@@ -21,7 +21,7 @@ retrieval and projection component versions
 Read it from `GET /api/version`.
 The lightweight `GET /api/health` and `GET /api/status` responses include the same identity.
 
-The current tracked contract is application `0.6.0`, API `v1`, contract schema `1`, expected migration `98`.
+The current tracked contract is application `0.6.0`, API `v1`, contract schema `1`, expected migration `99`.
 [engine-contract.json](../../engine-contract.json) supplies repository, schema, and capability metadata to [Version.info/0](../../lib/optimal_engine/version.ex) at compilation.
 [test/version_test.exs](../../test/version_test.exs) checks that runtime identity matches the contract.
 The runner applies every migration whose version is not yet recorded, but `expected_migration` and the replication gate compare the highest number, so two Engines that both report the same number must have applied the same set.
@@ -101,6 +101,7 @@ Some migrations need one operator step after the upgraded Engine has booted.
 | 96, local section embeddings | Optional model-specific vectors are rebuilt from approved, local section text and stay off the sync stream. |
 | 97, workspace wiki keys | Back up the SQLite store before the upgrade and upgrade connected peers together. |
 | 98, tenant source identity | Rebuild the source package table with room for one extra copy of that table and its indexes. |
+| 99, chunk embedding windows | Index chunk IDs by tenant and workspace to bound maintenance reads on shared stores. |
 
 Migration 98 keeps row IDs, archived bytes, search triggers and references intact.
 A second tenant importing identical text into the same bare workspace ID receives an independent source.

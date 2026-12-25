@@ -894,7 +894,11 @@ defmodule OptimalEngine.API.Router do
 
   defp chunk_embedding_status(conn, workspace) do
     with {:ok, workspace_id} <- maintenance_workspace(conn, workspace),
-         {:ok, status} <- OptimalEngine.Embed.ChunkBackfill.status(workspace_id: workspace_id),
+         {:ok, status} <-
+           OptimalEngine.Embed.ChunkBackfill.status(
+             workspace_id: workspace_id,
+             tenant_id: conn.assigns[:current_tenant] || "default"
+           ),
          {:ok, job} <- OptimalEngine.Maintenance.active(:chunk_embeddings, workspace_id) do
       json(
         conn,

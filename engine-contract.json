@@ -3,7 +3,7 @@
   "repository": "Miosa-osa/OptimalEngine",
   "version": "0.6.0",
   "api_version": "v1",
-  "expected_migration": 98,
+  "expected_migration": 99,
   "capabilities": [
     "workspace_mix_tasks",
     "governed_claim_review",

@@ -128,3 +128,10 @@ SQLite can return a clean integrity check for a zero-byte file.
 An initialized Engine backup must contain data, and a failed step cannot certify a partially read result.
 The optional large import fixture can leave a database over a gigabyte in size for later tests.
 The asynchronous backup test must observe the terminal job response before deleting its directory.
+
+## Tenant embedding windows
+
+With the large import fixture present, an unrelated tenant's two-row window used to walk every imported chunk before discarding it.
+Migration 99 and the maintenance queries use (tenant_id, workspace_id, id) for tenant-scoped work, including the first workspace and the cursor after a pause.
+When both identifiers are supplied, they must match the chunk together.
+The globally scoped maintenance command can still walk all workspaces.

@@ -165,7 +165,12 @@ defmodule OptimalEngine.Store.Migrations do
       OptimalEngine.Library.Schema.migration(),
       OptimalEngine.Library.Schema.semantic_migration(),
       migration_workspace_wiki(),
-      OptimalEngine.Store.SourcePackageScope.migration()
+      OptimalEngine.Store.SourcePackageScope.migration(),
+      {99, "tenant-scoped chunk embedding windows",
+       [
+         {"idx_chunks_tenant_workspace_id",
+          "CREATE INDEX IF NOT EXISTS idx_chunks_tenant_workspace_id ON chunks(tenant_id, workspace_id, id)"}
+       ]}
     ]
 
     # A failing-migration test release appends one migration that fails on

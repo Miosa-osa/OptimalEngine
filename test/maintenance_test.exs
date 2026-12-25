@@ -76,6 +76,16 @@ defmodule OptimalEngine.MaintenanceTest do
       assert {:ok, :idle} = drain(ctx.ws)
     end
 
+    test "a worker leaves mismatched legacy rows alone", ctx do
+      chunk!("default", ctx.ws, "other-#{ctx.n}", "Unrelated import")
+      {:ok, _job, :queued} = Maintenance.enqueue(:chunk_embeddings, ctx.ws)
+      assert {:ok, %{outcome: :completed}} = drain(ctx.ws)
+      assert {:ok, %{missing: 1}} = ChunkBackfill.status(tenant_id: "default", workspace_id: ctx.ws)
+
+      assert {:ok, %{missing: 0}} =
+               ChunkBackfill.status(tenant_id: ctx.tenant, workspace_id: ctx.ws)
+    end
+
     test "a long backlog continues in a new job from where it stopped", ctx do
       {:ok, job, :queued} = Maintenance.enqueue(:chunk_embeddings, ctx.ws)
 
@@ -455,6 +465,8 @@ defmodule OptimalEngine.MaintenanceTest do
     end
 
     test "kind=chunks reports what is missing and queues the chunk job", ctx do
+      chunk!("default", ctx.ws, "outside-#{ctx.n}", "Another tenant's chunk")
+
       status =
         call(:get, "/api/maintenance/embeddings?kind=chunks&workspace=#{ctx.ws}", ctx.admin, nil)
 
