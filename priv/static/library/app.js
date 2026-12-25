@@ -135,11 +135,11 @@ function form(name, fields, submit, cls = "") {
   return node;
 }
 
-async function api(path, fields = {}, method = "GET") {
+async function api(path, fields = {}, method = "GET", credential = token) {
   const data = { ...fields, ...scope };
   const options = {
     method,
-    headers: { Authorization: "Bearer " + token },
+    headers: { Authorization: "Bearer " + credential },
     cache: "no-store",
     redirect: "error",
     credentials: "omit",
@@ -217,6 +217,7 @@ function show(section, ...children) {
 
 function clearSession() {
   token = scope = state = view = null;
+  document.querySelector("#login")?.reset();
   toolbar.replaceChildren();
   page.replaceChildren();
   notice.replaceChildren();
@@ -225,6 +226,58 @@ window.addEventListener("pagehide", clearSession);
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();
 });
+
+function setupProjects(login) {
+  const { workspace, visibility, token: key } = login.elements;
+  const input = login.elements.project;
+  const find = login.querySelector("#find-projects");
+  let next, generation = 0;
+
+  function resetProjects() {
+    generation++;
+    next = null;
+    if (login.elements.project !== input) {
+      login.elements.project.replaceWith(input);
+      input.value = "";
+    }
+    find.textContent = "Find projects";
+    alertUser();
+  }
+
+  for (const control of [workspace, visibility, key]) control.addEventListener("input", resetProjects);
+
+  find.addEventListener("click", () => {
+    if (login.elements.project !== input && !next) {
+      resetProjects();
+      input.focus();
+      return;
+    }
+    if (!workspace.reportValidity() || !key.reportValidity()) return;
+    run(async () => {
+      const attempt = generation;
+      const params = { workspace: workspace.value.trim(), visibility: visibility.value };
+      if (next) params.after = next;
+      const result = await api("projects", params, "GET", key.value.trim());
+      if (attempt !== generation || !login.isConnected) return;
+      if (!next) {
+        if (!result.projects.length) {
+          alertUser("No projects available. Ask your workspace administrator for a project grant.");
+          return;
+        }
+        const picker = select("project", [["", "Choose a project"]], "");
+        picker.id = input.id;
+        input.replaceWith(picker);
+      }
+      const picker = login.elements.project;
+      for (const slug of result.projects) picker.append(new Option(slug, slug));
+      next = result.next;
+      find.textContent = next ? "Load more projects" : "Enter a slug instead";
+      picker.focus();
+    }, find);
+  });
+}
+
+setupProjects(document.querySelector("#login"));
 
 document.querySelector("#login").addEventListener("submit", (event) => {
   event.preventDefault();

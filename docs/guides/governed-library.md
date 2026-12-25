@@ -17,7 +17,8 @@ The sender keeps the evidence, rejected drafts and original.
    A 403 calls for a check of workspace membership, classification, operation scopes and project grants.
    A project under a different person can legitimately appear empty.
 4. Open [the local library](http://127.0.0.1:4200/library) on the same computer, adjusting the port if needed.
-   Enter the exact workspace ID, project slug, visibility and key.
+   Enter the workspace ID, visibility and key.
+   Select **Find projects** and choose a project, or enter its slug directly.
    The page uses an in-memory key and rejects parameters in its URL.
    Closing the page clears the session in the browser.
    Revoke a key to end its authority on the server.
@@ -66,7 +67,16 @@ A group deny takes precedence.
 Require authentication on shared deployments.
 The [API grant guide](interfaces-and-publishing.md#api-grants-and-identity) covers key issuance and revocation.
 
-Include the workspace, project and intended visibility in every operation.
+## Find a project
+
+Run `bin/optimal library projects --workspace default:field` or call `library_projects` over MCP.
+The HTTP equivalent is `GET /api/library/projects?workspace=default:field&visibility=private`.
+A page contains up to 50 readable project slugs and a `next` value to pass as `after` until it is null.
+An empty project appears as soon as the administrator grants access.
+Discovery returns no document data and creates no library.
+Choose `team` to check shared project bindings.
+
+Include the workspace, project and intended visibility in each subsequent operation.
 An ordinary write uses a unique `request_id` for the intended action.
 Reuse it only with the exact same input after an uncertain response.
 A conflict requires a fresh read and decision.

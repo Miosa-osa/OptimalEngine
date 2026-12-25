@@ -39,14 +39,6 @@
               maxlength="256"
           /></label>
           <label
-            >Project slug<input
-              name="project"
-              placeholder="field-operations"
-              required
-              pattern="[a-z0-9]+(-[a-z0-9]+)*"
-              maxlength="96"
-          /></label>
-          <label
             >Library<select name="visibility">
               <option value="private">Private</option>
               <option value="team">Team</option>
@@ -63,6 +55,19 @@
           <small
             >Use your own workspace key. It stays in this tab until you close the library or reload.</small
           >
+          <div class="stack compact">
+            <label for="project">Project</label>
+            <input
+              id="project"
+              name="project"
+              placeholder="Enter a slug or find a project"
+              required
+              spellcheck="false"
+              pattern="[a-z0-9]+(-[a-z0-9]+)*"
+              maxlength="96"
+            />
+            <button type="button" id="find-projects">Find projects</button>
+          </div>
           <button type="submit" class="primary">Open library</button>
         </form>
       </section>

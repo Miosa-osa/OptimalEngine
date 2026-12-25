@@ -23,6 +23,9 @@ async function result(work: Promise<unknown>) {
 
 /** Agents can prepare an edit. Selecting, reviewing and transferring stay with people. */
 export function registerLibrary(server: McpServer): void {
+  server.tool("library_projects", "Find the project slugs this key can read in a workspace. Pass next as after for another page.",
+    {workspace: scope.workspace, visibility: scope.visibility, after: scope.project.optional()},
+    async (p) => result(engine.library("projects",p)));
   server.tool("library_list", "Browse the library in one project. Follow the next cursor until it is null.",
     {...scope, type: z.string().optional(), after: z.string().optional()},
     async (p) => result(engine.library("documents",p)));

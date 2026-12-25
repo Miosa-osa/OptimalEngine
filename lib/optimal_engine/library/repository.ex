@@ -68,7 +68,72 @@ defmodule OptimalEngine.Library.Repository do
     {:library, reason} -> {:error, reason}
   end
 
-  defp valid_scope(%{scope: s} = q) do
+  @project_kinds ~w(project domain context product operation learning)
+  @page_size 50
+
+  # A grant can precede the first document. Never enumerate other principals'
+  # private spaces or use their presence to decide if a project exists.
+  def projects(%Access{permission: :read, project: nil} = scope, cursor) do
+    ReadSnapshot.interactive(fn reader ->
+      guarded(fn ->
+        q = %{reader: reader, scope: scope}
+        active_workspace!(q)
+        check(cursor == "" or Access.valid_slug?(cursor), :invalid_cursor)
+        prefix = Access.uri(%{scope | project: ""})
+        found = granted_projects(q, prefix, prefix <> cursor, [])
+        {page, rest} = Enum.split(found, @page_size)
+        %{"projects" => page, "next" => if(rest != [], do: List.last(page))}
+      end)
+    end)
+  end
+
+  defp granted_projects(%{scope: s} = q, prefix, cursor, acc) do
+    # Match read or stronger grants for this actor only. A group or direct
+    # denial takes precedence even when a different grant is present.
+    batch =
+      rows(
+        q,
+        """
+          WITH grants AS (
+            SELECT a.resource_uri FROM acls a
+            WHERE a.tenant_id=?1 AND a.resource_uri>?2 AND substr(a.resource_uri,1,length(?3))=?3
+              AND (a.principal_id=?4 OR a.group_id IN
+                (SELECT group_id FROM principal_groups WHERE principal_id=?4))
+            GROUP BY a.resource_uri
+            HAVING MAX(CASE WHEN a.permission='deny' THEN 1 ELSE 0 END)=0
+               AND MAX(CASE WHEN a.permission IN ('admin','write','read') THEN 1 ELSE 0 END)=1
+            ORDER BY a.resource_uri LIMIT #{@page_size + 1}
+          )
+          SELECT g.resource_uri,ls.classification,ls.node_id,n.kind FROM grants g
+          LEFT JOIN library_spaces ls ON ls.tenant_id=?1 AND ls.workspace_id=?5
+            AND ls.organization_id=?6 AND ls.owner=?7 AND ls.visibility=?8
+            AND ls.project=substr(g.resource_uri,length(?3)+1)
+          LEFT JOIN nodes n ON n.id=ls.node_id AND n.tenant_id=ls.tenant_id
+            AND n.workspace_id=ls.workspace_id AND n.slug=ls.project
+            AND n.status='active' AND n.lifecycle_state='active'
+          ORDER BY g.resource_uri
+        """,
+        [s.tenant, cursor, prefix, s.actor, s.workspace, s.org, s.owner, s.visibility]
+      )
+
+    visible =
+      for [uri, classification, node, kind] <- batch,
+          classification in [nil, s.classification],
+          is_nil(node) or kind in @project_kinds,
+          project = String.replace_prefix(uri, prefix, ""),
+          Access.valid_slug?(project),
+          do: project
+
+    found = acc ++ visible
+
+    if length(found) <= @page_size and length(batch) > @page_size do
+      granted_projects(q, prefix, hd(List.last(batch)), found)
+    else
+      found
+    end
+  end
+
+  defp active_workspace!(%{scope: s} = q) do
     [raw] =
       one(
         q,
@@ -89,6 +154,20 @@ defmodule OptimalEngine.Library.Repository do
       end
 
     check(actual == s.classification, :forbidden)
+
+    if s.kind == :user do
+      one(q, "SELECT id FROM principals WHERE tenant_id=?1 AND id=?2 AND kind='user'", [
+        s.tenant,
+        s.actor
+      ])
+    end
+
+    actual
+  end
+
+  defp valid_scope(%{scope: s} = q) do
+    check(Access.valid_slug?(s.project), :invalid_scope)
+    actual = active_workspace!(q)
     stored = rows(q, "SELECT classification,node_id FROM library_spaces WHERE id=?1", [s.id])
 
     {node, kind} =
@@ -105,13 +184,6 @@ defmodule OptimalEngine.Library.Repository do
         _ ->
           fail(:forbidden)
       end
-
-    if s.kind == :user do
-      one(q, "SELECT id FROM principals WHERE tenant_id=?1 AND id=?2 AND kind='user'", [
-        s.tenant,
-        s.actor
-      ])
-    end
 
     Access.authorize!(q)
     Map.merge(q, %{node: node, node_kind: kind})
@@ -175,7 +247,7 @@ defmodule OptimalEngine.Library.Repository do
            """,
            [s.tenant, s.workspace, id, s.project]
          ) do
-      [[kind]] when kind in ~w(project domain context product operation learning) -> kind
+      [[kind]] when kind in @project_kinds -> kind
       _ -> nil
     end
   end

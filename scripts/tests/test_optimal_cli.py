@@ -323,6 +323,8 @@ class RouteMappingTests(CliTestCase):
         ws = 'default:sales'
         opts = ['--workspace', ws, '--project', 'operations']
         scope = {'workspace': ws, 'project': 'operations', 'visibility': 'private'}
+        self.check(['library', 'projects', '--workspace', ws, '--after', 'billing'], 'GET',
+                   '/api/library/projects', {'workspace': ws, 'visibility': 'private', 'after': 'billing'})
         self.check(['library', 'list', *opts], 'GET', '/api/library/documents', scope)
         self.check(['library', 'search', 'new guidelines', *opts], 'GET', '/api/library/search',
                    dict(scope, q='new guidelines'))
@@ -697,6 +699,7 @@ class ConfigTests(CliTestCase):
         for args in [['search'], ['bogus'], ['search', 'x', '--nope'], ['-n', 'ten', 'search', 'x'],
                      ['remember', 'x', '-w', 'west', '--workspace', 'east'],
                      ['remember', 'x', '--workspace='], ['remember', 'x', '-w', '--force'],
+                     ['library', 'projects', '-w', 'west', '--project', 'a'],
                      ['library', 'list', '-w', 'west', '--project', 'a', '--project', 'b'],
                      ['loops', 'close', '../x'], ['authority', 'decide'], ['init'], ['chain'],
                      ['chain', '../x'], ['viability', 'history', '--days', 'ten'], ['analyses', 'run'],

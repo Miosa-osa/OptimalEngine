@@ -175,6 +175,19 @@ class WrapperRoutingTests(unittest.TestCase):
         })
         self.assertEqual(self.requests[-1][2], 'Bearer fixture-token')
 
+    def test_discovery_recognizes_the_configured_endpoint_and_rejects_conflicts(self):
+        self.serve()
+        self.env['OPTIMAL_ENGINE_API_KEY'] = 'fixture-token'
+        api = self.env['OPTIMAL_ENGINE_API_URL']
+        args = ['library', 'projects', '-w', 'org:west']
+        result = self.run_wrapper(*args, '--api', api + '/')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        url = urlparse(self.requests[-1][1])
+        self.assertEqual(url.path, '/api/library/projects')
+        self.assertEqual(parse_qs(url.query), {'workspace': ['org:west'], 'visibility': ['private']})
+        self.assertEqual(self.run_wrapper(*args, '--api', api + '/other').returncode, 64)
+        self.assertEqual(len(self.requests), 1)
+
     def test_offline_library_never_falls_through_to_mix(self):
         self.simulate_unavailable_default_api()
         result = self.run_wrapper('library', 'status', '-w', 'org:west', '--project', 'dispatch')

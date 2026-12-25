@@ -48,7 +48,8 @@ defmodule OptimalEngine.Library.Access do
               key.tenant_id == tenant) ||
              {:error, :forbidden},
          true <-
-           (visibility in ["private", "team"] and valid_slug?(project)) || {:error, :invalid_scope},
+           (visibility in ["private", "team"] and valid_project?(op, project)) ||
+             {:error, :invalid_scope},
          {:ok, %{tenant_id: ^tenant, status: :active, organization_id: org}} <- Workspace.get(ws),
          {:ok, %{tenant_id: ^tenant, status: :active}} <- Organization.get(org),
          true <- params["organization_id"] in [nil, org] || {:error, :forbidden},
@@ -140,6 +141,9 @@ defmodule OptimalEngine.Library.Access do
     # Engine whose legacy workspace resources allow an absent ACL.
     ACL.allowed_in_snapshot?(entries, s.actor, groups, permission, absent: :deny)
   end
+
+  defp valid_project?(:projects, project), do: is_nil(project)
+  defp valid_project?(_, project), do: valid_slug?(project)
 
   def valid_slug?(s),
     do: is_binary(s) and byte_size(s) in 1..96 and Regex.match?(~r/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/, s)

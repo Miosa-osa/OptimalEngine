@@ -27,6 +27,7 @@ First-run:
 
 Agent loop:
   bin/optimal find "query" --workspace default:my-workspace
+  bin/optimal library projects --workspace default:my-workspace
   bin/optimal library status --workspace default:my-workspace --project dispatch
   bin/optimal library --help
   bin/optimal capture "raw signal" --workspace default:my-workspace
@@ -116,7 +117,14 @@ option_value() {
 http_client() {
   # A source checkout may point at a different Engine than the installed profile.
   if [[ -n "${OPTIMAL_ENGINE_API_URL:-}" ]]; then
-    set -- --api "$API_URL" "$@"
+    local explicit
+    explicit="$(option_value --api --url "" "$@")" || return $?
+    if [[ -z "$explicit" ]]; then
+      set -- --api "$API_URL" "$@"
+    elif [[ "${explicit%/}" != "${API_URL%/}" ]]; then
+      printf 'optimal: --api conflicts with OPTIMAL_ENGINE_API_URL\n' >&2
+      return 64
+    fi
   fi
   exec "$ROOT_DIR/apps/cli/optimal" "$@"
 }

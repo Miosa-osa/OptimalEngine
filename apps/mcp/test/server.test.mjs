@@ -285,13 +285,18 @@ test("configuration follows the CLI rules", async () => {
 test("library searches and Change Agent proposals use named scopes and expose no release authority", async () => {
   const { tools } = await client.listTools();
   const names = tools.map((tool) => tool.name);
-  for (const name of ["library_search", "library_open", "library_history", "library_propose", "library_list", "library_graph", "library_terms"]) {
+  for (const name of ["library_projects", "library_search", "library_open", "library_history", "library_propose", "library_list", "library_graph", "library_terms"]) {
     assert.ok(names.includes(name), name);
   }
   for (const action of ["review", "publish", "erase", "release", "receive", "reference"]) {
     assert.ok(!names.includes("library_" + action));
   }
   const scope = {workspace: "default:sales", project:"routing", visibility: "team"};
+  await call("library_projects", {workspace: scope.workspace, after:"billing"});
+  assert.equal(requests[0].path, "/api/library/projects");
+  assert.equal(requests[0].query.after, "billing");
+  assert.equal(requests[0].query.visibility, "private");
+  assert.equal(requests[0].query.project, undefined);
   await call("library_search", {...scope, q:"Where does a return go?",mode:"semantic"});
   assert.equal(requests[0].path, "/api/library/search");
   assert.equal(requests[0].query.project, "routing");

@@ -1157,6 +1157,7 @@ Loops
   loops extract [ws] [--since]
 
 Retrieve
+  library projects --workspace <id> [--visibility private|team] [--after <slug>]
   library <command> --project <slug> --workspace <id> [--visibility private|team]
       list, status, search "question" [--history] [--mode lexical|hybrid|semantic]
       open <revision> [--section <n>]
@@ -1359,14 +1360,20 @@ case $CMD in
     esac
     ;;
   library)
-    [ $# -ge 1 ] || usage_die "library requires a command and --project"
+    [ $# -ge 1 ] || usage_die "library requires a command"
     _sub=$1
     shift
     too_many $# 1 "library $_sub"
     use_ws
-    [ -n "$WS" ] && [ -n "${O_project:-}" ] || usage_die "library requires a workspace and --project <slug>"
+    [ -n "$WS" ] || usage_die "library requires a workspace"
     _v=${O_visibility:-private}
     case $_v in private|team) ;; *) usage_die "visibility must be private or team" ;; esac
+    if [ "$_sub" = projects ]; then
+      [ "$#" -eq 0 ] && [ -z "${O_project:-}" ] || usage_die "library projects lists all accessible projects in the workspace"
+      get /api/library/projects "" workspace "$WS" visibility "$_v" after "${O_after:-}"
+      exit 0
+    fi
+    [ -n "${O_project:-}" ] || usage_die "library requires --project <slug>"
     case $_sub in
       proposals) _lp=proposals; set -- after "${O_after:-}" ;;
       list) _lp=documents; set -- type "${O_type:-}" after "${O_after:-}" ;;

@@ -22,7 +22,12 @@ defmodule OptimalEngine.API.LibraryTest do
   end
 
   defp call(ctx, method, path, data \\ %{}, status \\ 200) do
-    fields = Map.merge(%{"workspace" => ctx.ws.id, "project" => "operations"}, data)
+    workspace = %{"workspace" => ctx.ws.id}
+
+    defaults =
+      if path == "projects", do: workspace, else: Map.put(workspace, "project", "operations")
+
+    fields = Map.merge(defaults, data)
     url = "/api/library/" <> path
 
     conn =
@@ -68,6 +73,57 @@ defmodule OptimalEngine.API.LibraryTest do
 
     unless tags[:ungranted], do: grant(ws, principal, "operations")
     %{ws: ws, token: key(ws, ["*"], principal: principal), principal: principal}
+  end
+
+  test "project discovery enforces explicit grants, including group denials, before first use",
+       ctx do
+    alias OptimalEngine.Identity.{Group, ACL, Principal}
+    group = "group:" <> ctx.ws.slug
+    other = "other:" <> ctx.ws.slug
+    {:ok, _} = Group.upsert(%{id: group, name: group})
+    :ok = Group.add_member(ctx.principal, group)
+    {:ok, _} = Principal.upsert(%{id: other, kind: :user, display_name: "Another reader"})
+    grant(ctx.ws, other, "other-only")
+    grant(ctx.ws, ctx.principal, "not/a-project")
+    prefix = "optimal://#{ctx.ws.id}/library/"
+    :ok = ACL.grant(%{resource_uri: prefix <> "team-tools", group_id: group, permission: :read})
+    :ok = ACL.deny(%{resource_uri: prefix <> "operations", group_id: group})
+    :ok = ACL.grant(%{resource_uri: prefix <> "blocked", group_id: group, permission: :admin})
+    :ok = ACL.deny(%{resource_uri: prefix <> "blocked", principal_id: ctx.principal})
+    assert call(ctx, :get, "projects") == %{"projects" => ["team-tools"], "next" => nil}
+    assert call(ctx, :get, "projects", %{"visibility" => "team"})["projects"] == ["team-tools"]
+    assert call(%{ctx | token: key(ctx.ws)}, :get, "projects")["projects"] == []
+    call(ctx, :get, "projects", %{"project" => "operations"}, 422)
+    call(ctx, :get, "projects", %{"after" => "../"}, 422)
+    call(ctx, :get, "projects", %{"classification" => "public"}, 422)
+    call(%{ctx | token: nil}, :get, "projects", %{}, 401)
+
+    call(
+      %{ctx | token: key(ctx.ws, ["read"], principal: ctx.principal, labels: ["public"])},
+      :get,
+      "projects",
+      %{},
+      403
+    )
+
+    assert {:ok, [[0]]} =
+             OptimalEngine.Store.raw_query(
+               "SELECT count(*) FROM library_spaces WHERE workspace_id=?1",
+               [ctx.ws.id]
+             )
+  end
+
+  @tag :ungranted
+  test "project discovery pages by readable slug without skipping a grant", ctx do
+    slugs = Enum.map(101..153, &"project-#{&1}")
+    for slug <- slugs, do: grant(ctx.ws, ctx.principal, slug)
+    grant(ctx.ws, ctx.principal, "project-123/stale")
+    assert %{"projects" => first, "next" => "project-150"} = call(ctx, :get, "projects")
+
+    assert %{"projects" => last, "next" => nil} =
+             call(ctx, :get, "projects", %{"after" => "project-150"})
+
+    assert first ++ last == slugs
   end
 
   defp master(extra \\ %{}) do
@@ -847,6 +903,7 @@ defmodule OptimalEngine.API.LibraryTest do
     call(ctx, :post, "bind", Map.put(bind, "project", "other"), 404)
     assert call(ctx, :post, "bind", bind)["node_id"] == local
     assert call(ctx, :get, "status")["node_id"] == local
+    assert call(ctx, :get, "projects")["projects"] == ["operations", "other"]
     assert %{"scope" => %{"node_id" => ^local}} = call(ctx, :get, "graph")
     assert call(foreign, :post, "bind", %{bind | "node_id" => remote})["node_id"] == remote
     call(ctx, :post, "capture", master())
@@ -863,6 +920,8 @@ defmodule OptimalEngine.API.LibraryTest do
 
     call(ctx, :get, "documents", %{}, 403)
     call(ctx, :post, "capture", master(), 403)
+    assert call(ctx, :get, "projects")["projects"] == ["other"]
+    assert call(foreign, :get, "projects")["projects"] == ["operations"]
     assert call(foreign, :get, "status")["documents"] == 0
   end
 

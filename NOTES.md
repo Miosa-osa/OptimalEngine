@@ -114,3 +114,10 @@ Importing identical content in two tenants with the same workspace name used to 
 Migration 98 adds tenant to the uniqueness rule and preserves existing source row IDs, dependent records, indexes and triggers.
 Re-import affected sources with the original files to recover missing evidence.
 The regression fixture checks this path with a second Notion import and verifies the source links in each tenant.
+
+## Finding a granted library
+
+A project grant can exist before its first capture, so project selection starts with the actor's grants.
+The picker, CLI and MCP client all call the same read-only endpoint.
+The workspace, visibility and key must still be checked when opening a project because permission can change after discovery.
+A project bound to an archived node must disappear from discovery for that library.

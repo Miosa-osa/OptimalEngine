@@ -18,6 +18,7 @@ defmodule OptimalEngine.API.LibraryPageTest do
     assert page.status == 200
     assert page.resp_body =~ "Optimal Engine"
     assert page.resp_body =~ "/library/app.js"
+    assert page.resp_body =~ "Find projects"
     assert [policy] = get_resp_header(page, "content-security-policy")
 
     for item <- [
@@ -36,6 +37,7 @@ defmodule OptimalEngine.API.LibraryPageTest do
     assert request("/library", host: "unknown.example").status == 401
     assert request("/library/app.js/other").status == 401
     assert request("/library?key=invalid").status == 400
+    assert request("/api/library/projects?workspace=default").status == 401
     assert request("/api/library/status?workspace=default&project=ops").status == 401
   end
 
