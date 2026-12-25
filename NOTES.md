@@ -181,3 +181,10 @@ A connecting socket could answer a PING after the test server went down.
 The acceptor checked availability and registered its handler in separate calls, leaving a window in which the outage missed the handler.
 Recording the handler and checking the mode now happen in the same call.
 The socket regression sends its request only after the simulated outage begins.
+
+## PostgreSQL deadline coverage
+
+The retry limit and time budget are independent.
+Short random delays can fit 25 conflicts inside 300 ms, as both a hosted test and a local replay showed.
+The deadline regression now allows the initial attempt and no room for a retry, then checks the public error and retry telemetry.
+The separate long-budget test still requires all 25 attempts.

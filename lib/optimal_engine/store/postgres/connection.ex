@@ -542,7 +542,8 @@ defmodule OptimalEngine.Store.Postgres.Connection do
   defp gave_up(reason, attempt, deadline, conflict) do
     started = Process.get({@last_conflict, :started, deadline})
     elapsed = if started, do: " in #{System.monotonic_time(:millisecond) - started} ms", else: ""
-    summary = "#{reason}; gave up after #{attempt} attempts#{elapsed}"
+    count = if attempt == 1, do: "1 attempt", else: "#{attempt} attempts"
+    summary = "#{reason}; gave up after #{count}#{elapsed}"
 
     Logger.warning("[Store.Postgres] #{summary}" <> conflict_detail(conflict))
 

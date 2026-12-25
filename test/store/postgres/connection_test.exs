@@ -631,18 +631,20 @@ defmodule OptimalEngine.Store.Postgres.ConnectionTest do
       assert_received {:retried, 8, %{scope: :transaction, reason: :serialization_failure}}
     end
 
-    test "a transaction stops at its deadline", %{pool: pool} do
+    test "a transaction stops when its deadline leaves no time for a retry", %{pool: pool} do
+      # One attempt needs 100 ms. Even the shortest backoff cannot fit a
+      # second attempt. A 300 ms budget can fit all 25 with short jitter.
       started = System.monotonic_time(:millisecond)
 
       assert {:error, {:serialization_failure, detail}} =
                Connection.transaction(
                  pool,
                  &Connection.txn_query(&1, "SELECT conflict_until('40001', 1000)"),
-                 300
+                 100
                )
 
-      assert detail =~ "gave up after"
-      refute detail =~ "after 25 attempts"
+      assert detail =~ ~r/\Aserialization_failure; gave up after 1 attempt in \d+ ms\z/
+      refute_received {:retried, _, %{scope: :transaction, reason: :serialization_failure}}
       assert System.monotonic_time(:millisecond) - started < 2_000
     end
 
@@ -669,7 +671,7 @@ defmodule OptimalEngine.Store.Postgres.ConnectionTest do
       statement = "SELECT conflict_with_detail()"
 
       summary =
-        ~r/\A(deadlock_detected|serialization_failure); gave up after \d+ attempts in \d+ ms\z/
+        ~r/\A(deadlock_detected|serialization_failure); gave up after \d+ attempts? in \d+ ms\z/
 
       log =
         capture_log(fn ->
