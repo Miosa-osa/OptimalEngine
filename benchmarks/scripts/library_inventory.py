@@ -9,10 +9,11 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from library_acceptance import endpoint, require, RIGHTS
+
+from library_acceptance import RIGHTS, endpoint, require
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.library_enroll import Local, ask, plan  # noqa: E402
+from scripts.library_enroll import Local, ask, plan
 
 
 def prepare(root, port, directory, count):
@@ -21,13 +22,13 @@ def prepare(root, port, directory, count):
     root.call(
         "principals", {"kind": "user", "id": owner, "display_name": "Inventory owner"}
     )
-    spec = dict(
-        version=1,
-        tenant_id="default",
-        organization_id="default",
-        principal_id=owner,
-        entries=[],
-    )
+    spec = {
+        "version": 1,
+        "tenant_id": "default",
+        "organization_id": "default",
+        "principal_id": owner,
+        "entries": [],
+    }
     for i in range(count):
         name = f"book-{salt}-{i:02d}"
         workspace = root.call(
@@ -39,7 +40,12 @@ def prepare(root, port, directory, count):
         clause = {"workspace": wid, "project": "operations"}
         node = root.call(
             "nodes",
-            dict(workspace=wid, slug="operations", name="Operations", kind="project"),
+            {
+                "workspace": wid,
+                "slug": "operations",
+                "name": "Operations",
+                "kind": "project",
+            },
         )[0]
         root.call(
             "library/access",
@@ -66,7 +72,12 @@ def prepare(root, port, directory, count):
                 folder=name,
                 classification="internal",
                 sources=[
-                    dict(path="log.md", id="shift-log", title="Shift log", type="note")
+                    {
+                        "path": "log.md",
+                        "id": "shift-log",
+                        "title": "Shift log",
+                        "type": "note",
+                    }
                 ],
             )
         )
@@ -85,12 +96,12 @@ def prepare(root, port, directory, count):
     for entry in spec["entries"]:
         api.write(
             "library/bind",
-            dict(
-                workspace=entry["workspace"],
-                project=entry["project"],
-                node_id=entry["node_id"],
-                request_id="bind",
-            ),
+            {
+                "workspace": entry["workspace"],
+                "project": entry["project"],
+                "node_id": entry["node_id"],
+                "request_id": "bind",
+            },
         )
     return api, spec
 
@@ -149,17 +160,17 @@ def main():
         )
         print(
             json.dumps(
-                dict(
-                    commit=version["git_sha"],
-                    folders=args.size,
-                    imported=done["applied"],
-                    unexpected_duplicates=0,
-                    source_updates=1,
-                    hidden_inputs_visible=0,
-                    matched_scopes=len(all_scopes),
-                    wrong_scope_hits=0,
-                    seconds=round(duration, 3),
-                ),
+                {
+                    "commit": version["git_sha"],
+                    "folders": args.size,
+                    "imported": done["applied"],
+                    "unexpected_duplicates": 0,
+                    "source_updates": 1,
+                    "hidden_inputs_visible": 0,
+                    "matched_scopes": len(all_scopes),
+                    "wrong_scope_hits": 0,
+                    "seconds": round(duration, 3),
+                },
                 indent=2,
             )
         )

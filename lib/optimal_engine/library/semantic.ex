@@ -183,15 +183,15 @@ defmodule OptimalEngine.Library.Semantic do
   def query(_, p),
     do: if(Map.has_key?(p, "mode"), do: {:error, :invalid_mode}, else: {:ok, :lexical})
 
-  def rank(_q, _, lexical, :lexical), do: {lexical, %{"mode" => "lexical"}}
+  def rank(_q, _, lexical, :lexical, _), do: {lexical, %{"mode" => "lexical"}}
 
-  def rank(_q, _, lexical, {:fallback, reason}),
+  def rank(_q, _, lexical, {:fallback, reason}, _),
     do: {lexical, %{"mode" => "lexical", "fallback" => reason}}
 
-  def rank(q, current, lexical, {:vector, mode, v}) do
+  def rank(q, current, lexical, {:vector, mode, v}, labels) do
     case top(q, current, v, 0, [], 0) do
       {:fallback, _} = f ->
-        rank(q, current, lexical, f)
+        rank(q, current, lexical, f, labels)
 
       {ranked, count} ->
         dense =
@@ -211,7 +211,7 @@ defmodule OptimalEngine.Library.Semantic do
             hit
           end)
 
-        hits = if mode == "hybrid", do: fuse(lexical, dense), else: dense
+        hits = if mode == "hybrid", do: fuse(lexical, dense, labels), else: dense
         {hits, %{"mode" => mode, "model" => @projection, "compared" => count}}
     end
   end
@@ -256,7 +256,29 @@ defmodule OptimalEngine.Library.Semantic do
   end
 
   # Reciprocal rank fusion compares positions rather than unrelated scores.
-  defp fuse(lexical, dense) do
+  defp fuse(lexical, dense, {words, aliases}) do
+    # In a longer question, a single incidental word can swamp the best
+    # semantic hit. Give identifiers and controlled aliases their full vote.
+    {supported, tail} =
+      if dense != [] and length(words) >= 3 and aliases == [] do
+        Enum.split_with(lexical, fn [_, title, _, _, _, _, body, _] ->
+          tokens =
+            (title <> " " <> String.slice(body, 0, 6000))
+            |> OptimalEngine.EntityRegistry.normalize()
+            |> String.split()
+            |> MapSet.new()
+
+          matches = Enum.filter(words, &MapSet.member?(tokens, &1))
+          length(matches) > 1 or Enum.any?(matches, &String.match?(&1, ~r/\d/u))
+        end)
+      else
+        {lexical, []}
+      end
+
+    (rrf(supported, dense) ++ tail) |> Enum.uniq() |> Enum.take(10)
+  end
+
+  defp rrf(lexical, dense) do
     for hits <- [lexical, dense], {hit, rank} <- Enum.with_index(hits, 1), reduce: %{} do
       acc -> Map.update(acc, hit, 1 / (60 + rank), &(&1 + 1 / (60 + rank)))
     end

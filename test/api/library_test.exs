@@ -955,6 +955,13 @@ defmodule OptimalEngine.API.LibraryTest do
     assert %{"hits" => [_ | _], "mode" => "hybrid"} =
              call(ctx, :get, "search", %{"q" => "inventory", "mode" => "hybrid"})
 
+    # A single incidental word in a different section must not outrank a
+    # relevant semantic result for a multiword question.
+    assert %{"hits" => [best, _]} =
+             call(ctx, :get, "search", %{"q" => "check calling delivery", "mode" => "hybrid"})
+
+    assert best["section"] == 2
+
     assert %{"hits" => [_], "fallback" => "unavailable", "mode" => "lexical"} =
              call(ctx, :get, "search", %{"q" => "dispatch timeout", "mode" => "hybrid"})
 

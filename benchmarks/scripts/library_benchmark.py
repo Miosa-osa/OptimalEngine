@@ -126,7 +126,12 @@ def main():
             term = row["text"].split("Send ")[1].split(" ")[0]
             response, ms = e.call(
                 "search",
-                query=dict(workspace=workspace, q=term, mode="lexical", limit=5),
+                query={
+                    "workspace": workspace,
+                    "q": term,
+                    "mode": "lexical",
+                    "limit": 5,
+                },
             )
             timings.append(ms)
             hits = response["results"]

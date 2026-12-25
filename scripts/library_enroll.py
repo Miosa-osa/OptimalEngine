@@ -10,10 +10,10 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import sys
+from pathlib import Path
 from urllib import error, parse, request
 
 LIMIT = 1_000_000

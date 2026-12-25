@@ -131,7 +131,7 @@ defmodule OptimalEngine.Library.Search do
         [param, q.space]
       )
 
-    {matches, retrieval} = Semantic.rank(q, current, matches, query)
+    {matches, retrieval} = Semantic.rank(q, current, matches, query, {terms, aliases})
 
     hits =
       Enum.map(matches, fn [doc, title, type, rev, sha, n, body, branch] ->

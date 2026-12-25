@@ -104,16 +104,16 @@ class Shelf:
         return self.api.call("library/" + path, data, expected=(status,))[0]
 
     def vary(self, document, source, body, branch, code):
-        data = dict(
-            request_id="propose-" + code,
-            parent_id=document["revision_id"],
-            branch=branch,
-            expected_reference=document["revision_id"],
-            reason="New owner",
-            trigger="note",
-            content=body,
-            evidence=[{"revision_id": source["revision_id"], "section": 1}],
-        )
+        data = {
+            "request_id": "propose-" + code,
+            "parent_id": document["revision_id"],
+            "branch": branch,
+            "expected_reference": document["revision_id"],
+            "reason": "New owner",
+            "trigger": "note",
+            "content": body,
+            "evidence": [{"revision_id": source["revision_id"], "section": 1}],
+        }
         proposal = self.write("proposals", **data)
         require(self.write("proposals", **data) == proposal, "Unsafe retry")
         require(
@@ -127,12 +127,12 @@ class Shelf:
             "No review trail",
         )
         require(preview["content"] == body, "Wrong preview")
-        decision = dict(
-            request_id="accept-" + code,
-            proposal_id=proposal["proposal_id"],
-            digest=preview["digest"],
-            decision="approve",
-        )
+        decision = {
+            "request_id": "accept-" + code,
+            "proposal_id": proposal["proposal_id"],
+            "digest": preview["digest"],
+            "decision": "approve",
+        }
         self.write("review", status=409, **{**decision, "digest": "stale"})
         rev = self.write("review", **decision)
         require(
@@ -276,11 +276,11 @@ def accept(private, team):
         destination["fingerprint"] != origin["fingerprint"],
         "Same authority on both Engines",
     )
-    selected = dict(
-        destination=destination,
-        revision_id=rev["revision_id"],
-        attachments=[appendix["revision_id"]],
-    )
+    selected = {
+        "destination": destination,
+        "revision_id": rev["revision_id"],
+        "attachments": [appendix["revision_id"]],
+    }
     plan = private.write("release-plan", **selected)
     private.write(
         "release-plan",
@@ -308,12 +308,12 @@ def accept(private, team):
     ]:
         require(hidden not in claims, "Private metadata in transfer")
     require(team.read("status")["documents"] == 0, "Unexpected automatic transfer")
-    accept_data = dict(
-        request_id="receive",
-        envelope=envelope,
-        approved_digest=plan["digest"],
-        trusted_issuer=origin["fingerprint"],
-    )
+    accept_data = {
+        "request_id": "receive",
+        "envelope": envelope,
+        "approved_digest": plan["digest"],
+        "trusted_issuer": origin["fingerprint"],
+    }
     team.write("receive", status=403, **{**accept_data, "trusted_issuer": "wrong"})
     team.write("receive", status=409, **{**accept_data, "approved_digest": "wrong"})
     team.write("receive", status=403, **accept_data, project="other")
