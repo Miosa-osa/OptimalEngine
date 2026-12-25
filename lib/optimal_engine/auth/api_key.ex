@@ -341,14 +341,7 @@ defmodule OptimalEngine.Auth.ApiKey do
 
   def record_usage(id) when is_binary(id) do
     Task.start(fn ->
-      case Store.raw_query(
-             """
-             UPDATE api_keys SET last_used_at = datetime('now')
-             WHERE id = ?1 AND revoked_at IS NULL
-               AND (last_used_at IS NULL OR last_used_at < datetime('now'))
-             """,
-             [id]
-           ) do
+      case Store.transaction(&touch_key(&1, id)) do
         {:ok, _} ->
           :ok
 
@@ -363,6 +356,23 @@ defmodule OptimalEngine.Auth.ApiKey do
   # ---------------------------------------------------------------------------
   # Private helpers
   # ---------------------------------------------------------------------------
+
+  # Only the timestamp is written here. A single conditional UPDATE locks
+  # its row and checks revocation again after any overlapping edit commits.
+  # Authentication and grant checks use their own, unchanged transactions.
+  defp touch_key(txn, id) do
+    with :ok <- Store.txn_read_committed(txn) do
+      Store.txn_execute(
+        txn,
+        """
+        UPDATE api_keys SET last_used_at = datetime('now')
+        WHERE id = ?1 AND revoked_at IS NULL
+          AND (last_used_at IS NULL OR last_used_at < datetime('now'))
+        """,
+        [id]
+      )
+    end
+  end
 
   defp generate_id do
     :crypto.strong_rand_bytes(12) |> Base.encode16(case: :lower)

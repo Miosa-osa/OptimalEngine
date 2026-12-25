@@ -3,7 +3,7 @@ defmodule OptimalEngine.Store.PostgresContentionTest do
   The PostgreSQL store under contention: many writers at once, as a busy
   Engine has (API traffic, connectors and background jobs side by side).
 
-  Every Store transaction on PostgreSQL runs at SERIALIZABLE, and a transaction
+  Store transactions default to SERIALIZABLE on PostgreSQL, and a transaction
   PostgreSQL aborts to keep it so is rolled back and run again. A transaction
   that conflicts with every concurrent writer by design (every claimer reads the
   same due jobs and leases one of them; a rename reads and rewrites a workspace
@@ -17,6 +17,7 @@ defmodule OptimalEngine.Store.PostgresContentionTest do
   @moduletag timeout: 300_000
 
   alias OptimalEngine.{DataSteward, Jobs, Store, Workspace}
+  alias OptimalEngine.Auth.ApiKey
   alias OptimalEngine.Storage.PolicyStore
   alias OptimalEngine.Tenancy.Tenant
   alias OptimalEngine.Test.LedgerHold
@@ -46,6 +47,13 @@ defmodule OptimalEngine.Store.PostgresContentionTest do
       [:optimal_engine, :store, :retry],
       fn _event, measurements, metadata, table ->
         :ets.insert(table, {self(), metadata.scope, metadata.reason, measurements.attempt})
+
+        for caller <- Process.get(:"$callers", []) do
+          :ets.insert(
+            table,
+            {{:child_of, caller}, metadata.scope, metadata.reason, measurements.attempt}
+          )
+        end
       end,
       retries
     )
@@ -59,6 +67,33 @@ defmodule OptimalEngine.Store.PostgresContentionTest do
   defp retries_of(ctx, pids) do
     pids = MapSet.new(pids)
     ctx.retries |> :ets.tab2list() |> Enum.filter(fn {pid, _, _, _} -> pid in pids end)
+  end
+
+  test "key usage waits for an overlapping edit without retrying the write", ctx do
+    assert {:ok, %{key: token, id: id}} = ApiKey.mint(%{tenant_id: ctx.tenant, name: "reader"})
+    assert {:ok, %{last_used_at: nil} = key} = ApiKey.verify(token)
+
+    assert {:ok, true} =
+             Store.transaction(fn txn ->
+               {:ok, 1} =
+                 Store.txn_execute(txn, "UPDATE api_keys SET name = 'edited' WHERE id = ?1", [id])
+
+               :ok = ApiKey.record_usage(key)
+
+               # Commit only once the background update is waiting on our row.
+               sql =
+                 "SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)) LIMIT 1"
+
+               {:ok,
+                wait_for(fn -> Store.Postgres.txn_query_native(txn, sql, []) == {:ok, [[1]]} end)}
+             end)
+
+    assert wait_for(fn ->
+             {:ok, updated} = ApiKey.verify(token)
+             updated.name == "edited" and is_binary(updated.last_used_at)
+           end)
+
+    assert retries_of(ctx, [{:child_of, self()}]) == []
   end
 
   defp workspace(ctx, slug) do

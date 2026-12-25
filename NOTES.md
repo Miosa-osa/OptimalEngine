@@ -188,3 +188,13 @@ The retry limit and time budget are independent.
 Short random delays can fit 25 conflicts inside 300 ms, as both a hosted test and a local replay showed.
 The deadline regression now allows the initial attempt and no room for a retry, then checks the public error and retry telemetry.
 The separate long-budget test still requires all 25 attempts.
+
+## Key activity under long imports
+
+One PostgreSQL 100 MB import made five background activity writes use up their retry budgets.
+The timestamp update now runs alone at READ COMMITTED and locks the matching row with a conditional update.
+The database rechecks revocation and the previous timestamp when a concurrent edit finishes.
+This transaction only records usage.
+It cannot grant a request or change the isolation level of the import.
+The same import completed with all sampled citations and no exhausted activity retries.
+A row contention regression waits for an actual blocked write and verifies the edit, timestamp and retry count.
