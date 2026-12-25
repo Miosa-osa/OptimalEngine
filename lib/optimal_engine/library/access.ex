@@ -100,6 +100,23 @@ defmodule OptimalEngine.Library.Access do
   end
 
   def authorize!(%{scope: s} = q) do
+    OptimalEngine.Library.Repository.check(permitted?(q, s.permission), :forbidden)
+  end
+
+  def permissions(%{scope: s} = q) do
+    grants =
+      if s.kind == :user,
+        do: ~w(write library:manage library:review library:publish),
+        else: ["write"]
+
+    if permitted?(q, :write) do
+      ["read" | Enum.filter(grants, &("*" in s.grants or &1 in s.grants))]
+    else
+      ["read"]
+    end
+  end
+
+  defp permitted?(%{scope: s} = q, permission) do
     alias OptimalEngine.Library.Repository
 
     entries =
@@ -117,7 +134,7 @@ defmodule OptimalEngine.Library.Access do
         []
       end
 
-    Repository.check(ACL.allowed_in_snapshot?(entries, s.actor, groups, s.permission), :forbidden)
+    ACL.allowed_in_snapshot?(entries, s.actor, groups, permission)
   end
 
   def valid_slug?(s),

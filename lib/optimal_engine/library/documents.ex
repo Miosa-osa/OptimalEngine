@@ -229,7 +229,10 @@ defmodule OptimalEngine.Library.Documents do
 
   def open(q, id, section) do
     rev = revision(q, id)
-    origin = Map.merge(Access.describe(q.scope), rev)
+
+    origin =
+      Map.merge(Access.describe(q.scope), rev)
+      |> Map.put("document", document(q, rev["document_id"]))
 
     if section do
       check(is_binary(section) and Regex.match?(~r/\A[1-9][0-9]{0,5}\z/, section), :invalid_section)
