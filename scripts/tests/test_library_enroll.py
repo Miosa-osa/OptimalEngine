@@ -68,6 +68,113 @@ class Enrollment(unittest.TestCase):
             return {"documents": []}
         raise AssertionError(path)
 
+    def discovery(self, path, **params):
+        if path == "version":
+            return {"capabilities": ["governed_library_v1"], "version": "0.6.0"}
+        if path == "auth/whoami":
+            return {
+                "authenticated": True,
+                "tenant_id": "default",
+                "principal_id": "user:owner",
+                "workspace_scope": ["default:ops"],
+                "scopes": ["read"],
+            }
+        if path == "workspaces":
+            if params.get("offset", 0) == 0:
+                return {
+                    "workspaces": [
+                        {
+                            "id": "default:unavailable",
+                            "tenant_id": "default",
+                            "organization_id": "default",
+                            "slug": "unavailable",
+                            "status": "active",
+                        }
+                    ],
+                    "pagination": {"has_more": True},
+                }
+            return {
+                "workspaces": [self.response("workspaces/default%3Aops")],
+                "pagination": {"has_more": False},
+            }
+        if path == "workspace":
+            self.assertEqual(params["workspace"], "default:ops")
+            return {
+                "nodes": [
+                    {
+                        "id": "node:dispatch",
+                        "slug": "dispatch",
+                        "kind": "operation",
+                        "status": "active",
+                    },
+                    {
+                        "id": "person:1",
+                        "slug": "person",
+                        "kind": "person",
+                        "status": "active",
+                    },
+                    {
+                        "id": "node:archived",
+                        "slug": "old",
+                        "kind": "project",
+                        "status": "archived",
+                    },
+                ]
+            }
+        return self.response(path, **params)
+
+    def test_inventory_reconciles_scoped_folders_and_bindings_without_opening_sources(
+        self,
+    ):
+        self.client.read.side_effect = self.discovery
+        (self.root / "ops").mkdir()
+        (self.root / "ignored").symlink_to(self.root / "ops")
+        (self.root / ".private").mkdir()
+        report = lib.inventory(self.client, self.root, "default")
+        self.assertEqual(report["folder_count"], 2)
+        self.assertEqual(report["unmatched_folders"], ["notes"])
+        self.assertEqual(len(report["workspaces"]), 1)
+        self.assertEqual(report["workspaces"][0]["projects"][0]["state"], "bound")
+        self.assertNotIn("hello.md", json.dumps(report))
+        self.assertNotIn("unavailable", json.dumps(report))
+        self.assertNotIn("person:1", json.dumps(report))
+        self.assertNotIn("archived", json.dumps(report))
+        self.client.write.assert_not_called()
+        self.status["node_id"] = None
+        report = lib.inventory(self.client, self.root, "default")
+        self.assertEqual(report["workspaces"][0]["projects"][0]["state"], "unbound")
+
+    def test_inventory_rejects_wrong_engine_or_owner(self):
+        for path, response, reason in [
+            ("version", {"version": "0.5.0"}, "governed_library_v1"),
+            ("auth/whoami", {"authenticated": False}, "credential"),
+        ]:
+            self.client.read.side_effect = (
+                lambda p, answer=response, route=path, **kwargs: (
+                    answer if p == route else self.discovery(p, **kwargs)
+                )
+            )
+            with self.assertRaisesRegex(ValueError, reason):
+                lib.inventory(self.client, self.root, "default")
+        self.status["principal_id"] = "user:another"
+        self.client.read.side_effect = self.discovery
+        with self.assertRaisesRegex(ValueError, "identity"):
+            lib.inventory(self.client, self.root, "default")
+        self.client.write.assert_not_called()
+
+    def test_inventory_distinguishes_denied_access_from_an_empty_shelf(self):
+        def visible(path, **kwargs):
+            if path == "library/status":
+                raise lib.AccessDenied("restricted")
+            return self.discovery(path, **kwargs)
+
+        self.client.read.side_effect = visible
+        report = lib.inventory(self.client, self.root, "default")
+        item = report["workspaces"][0]["projects"][0]
+        self.assertEqual(item["state"], "denied")
+        self.assertNotIn("documents", item)
+        self.client.write.assert_not_called()
+
     def scan(self):
         return lib.plan(self.client, self.root, self.manifest)
 

@@ -13,7 +13,7 @@ from pathlib import Path
 from library_acceptance import RIGHTS, endpoint, require
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.library_enroll import Local, ask, plan
+from scripts.library_enroll import Local, ask, inventory, plan
 
 
 def prepare(root, port, directory, count):
@@ -117,6 +117,20 @@ def main():
     with tempfile.TemporaryDirectory() as path:
         directory = Path(path).resolve()
         client, spec = prepare(root, args.port, directory, args.size)
+        report = inventory(client, directory, spec["organization_id"])
+        require(
+            len(report["workspaces"]) == args.size
+            and not report["unmatched_folders"]
+            and all(
+                item["folder_matches_slug"]
+                and any(
+                    p["project"] == "operations" and p["state"] == "bound"
+                    for p in item["projects"]
+                )
+                for item in report["workspaces"]
+            ),
+            "Folder or project missing from the inventory",
+        )
         t = time.monotonic()
         first = plan(client, directory, spec)
         done = first.apply(first.summary["digest"])
@@ -163,6 +177,7 @@ def main():
                 {
                     "commit": version["git_sha"],
                     "folders": args.size,
+                    "inventory_bindings": len(report["workspaces"]),
                     "imported": done["applied"],
                     "unexpected_duplicates": 0,
                     "source_updates": 1,

@@ -39,6 +39,10 @@ class NoRedirect(request.HTTPRedirectHandler):
         raise ValueError("Refused a redirect from the local Engine")
 
 
+class AccessDenied(ValueError):
+    """The caller cannot inspect this scope."""
+
+
 class Local:
     def __init__(self, port, key):
         require(
@@ -62,6 +66,14 @@ class Local:
             with self.opener.open(req, timeout=45) as response:
                 return json.load(response)
         except error.HTTPError as exc:
+            if exc.code == 401:
+                raise ValueError(
+                    "HTTP 401. Use a current credential issued by this local Engine"
+                ) from None
+            if exc.code == 403:
+                raise AccessDenied(
+                    "HTTP 403. Check workspace, project grant and data classification"
+                ) from None
             raise ValueError(
                 f"Engine refused {path.split('?')[0]} (HTTP {exc.code})"
             ) from None
@@ -162,6 +174,136 @@ def pages(client, path, name, scope):
             return
         require(cursor not in seen, "Invalid pagination")
         seen.add(cursor)
+
+
+def inventory(client, directory, organization):
+    """Compare folder names and authorized nodes without opening any file."""
+    organization = scalar(organization)
+    version = client.read("version")
+    require(
+        "governed_library_v1" in version.get("capabilities", []),
+        "This Engine lacks governed_library_v1. Check the desktop version and loopback port",
+    )
+    who = client.read("auth/whoami")
+    require(
+        who.get("authenticated") is True and who.get("principal_id"),
+        "Select a named user's credential for this Engine",
+    )
+    tenant, owner = scalar(who["tenant_id"]), scalar(who["principal_id"])
+    grants = who["workspace_scope"]
+    require(
+        isinstance(grants, list) and grants and set(who["scopes"]) & {"*", "read"},
+        "Use a read credential with explicit workspace access",
+    )
+    require(
+        directory.is_dir() and not directory.is_symlink(), "Choose a local directory"
+    )
+    with os.scandir(directory) as entries:
+        folders = {
+            f.name
+            for f in entries
+            if not f.name.startswith(".") and f.is_dir(follow_symlinks=False)
+        }
+    seen = set()
+    rows = []
+    offset = 0
+    while True:
+        page = client.read(
+            "workspaces",
+            tenant=tenant,
+            organization=organization,
+            status="active",
+            offset=offset,
+            limit=100,
+        )
+        for ws in page["workspaces"]:
+            wid = scalar(ws["id"])
+            if "*" not in grants and wid not in grants:
+                continue
+            require(
+                ws["organization_id"] == organization
+                and ws["tenant_id"] == tenant
+                and ws["status"] == "active",
+                "Engine returned a different workspace scope",
+            )
+            require(wid not in seen, "Workspace inventory changed during pagination")
+            seen.add(wid)
+            rows.append(describe_workspace(client, ws, owner, folders))
+        if not page["pagination"]["has_more"]:
+            break
+        require(page["workspaces"], "Workspace pagination made no progress")
+        offset += len(page["workspaces"])
+    return {
+        "version": version["version"],
+        "git_sha": version.get("git_sha"),
+        "tenant_id": tenant,
+        "organization_id": organization,
+        "principal_id": owner,
+        "folder_count": len(folders),
+        "workspaces": rows,
+        "unmatched_folders": sorted(folders - {row["slug"] for row in rows}),
+    }
+
+
+def describe_workspace(client, ws, owner, folders):
+    wid = ws["id"]
+    projects = []
+    for node in client.read("workspace", workspace=wid)["nodes"]:
+        if node["status"] != "active" or node["kind"] not in {
+            "project",
+            "domain",
+            "context",
+            "product",
+            "operation",
+            "learning",
+        }:
+            continue
+        name = scalar(node["slug"])
+        item = {"project": name, "node_id": node["id"], "kind": node["kind"]}
+        projects.append(item)
+        if not (len(name) <= 96 and SLUG.fullmatch(name)):
+            item["state"] = "check-slug"
+            continue
+        try:
+            status = client.read(
+                "library/status",
+                workspace=wid,
+                project=name,
+                visibility="private",
+                organization_id=ws["organization_id"],
+            )
+        except AccessDenied:
+            item["state"] = "denied"
+            continue
+        require(
+            status["principal_id"] == owner
+            and status["tenant_id"] == ws["tenant_id"]
+            and status["organization_id"] == ws["organization_id"]
+            and status["workspace_id"] == wid
+            and status["project"] == name
+            and status["visibility"] == "private",
+            "Library identity changed during inventory",
+        )
+        binding = status["node_id"]
+        item.update(
+            state="unbound"
+            if binding is None
+            else "bound"
+            if binding == node["id"]
+            else "check-node",
+            classification=status["classification"],
+            documents=status.get("documents"),
+            revisions=status.get("revisions"),
+            pending=status.get("pending"),
+            sync=status["sync"],
+            workspace_sync_enabled=status["workspace_sync_enabled"],
+        )
+    return {
+        "workspace": wid,
+        "slug": ws["slug"],
+        "folder_matches_slug": ws["slug"] in folders,
+        "projects": projects,
+    }
 
 
 def scopes(client, spec):
@@ -354,14 +496,32 @@ def ask(client, spec, question):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("manifest", type=Path)
+    parser.add_argument("manifest", type=Path, nargs="?")
+    parser.add_argument(
+        "--organization", help="Organization ID for a read-only inventory"
+    )
     parser.add_argument("--port", type=int, default=4200)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--inventory",
+        type=Path,
+        metavar="ROOT",
+        help="Match immediate folder names to visible workspaces without opening sources",
+    )
     group.add_argument("--apply", metavar="REVIEWED_SHA256")
     group.add_argument("--ask", metavar="QUESTION")
     args = parser.parse_args()
     try:
-        path = args.manifest.resolve(strict=True)
+        if args.inventory is None:
+            require(
+                args.manifest and not args.organization,
+                "Supply one manifest or use --inventory ROOT --organization ID",
+            )
+        else:
+            require(
+                not args.manifest and args.organization,
+                "Inventory requires --organization ID and no manifest",
+            )
         key_file = os.environ.get("OPTIMAL_ENGINE_API_KEY_FILE")
         key = (
             Path(key_file).read_text().strip()
@@ -369,6 +529,14 @@ def main():
             else os.environ.get("OPTIMAL_ENGINE_API_KEY")
         )
         client = Local(args.port, key)
+        if args.inventory is not None:
+            print(
+                json.dumps(
+                    inventory(client, args.inventory, args.organization), indent=2
+                )
+            )
+            return 0
+        path = args.manifest.resolve(strict=True)
         spec = json.loads(path.read_text(encoding="utf-8"))
         if args.ask is not None:
             result = ask(client, spec, args.ask)
@@ -382,7 +550,7 @@ def main():
     except (OSError, ValueError, KeyError, TypeError) as exc:
         reason = (
             str(exc)
-            if type(exc) is ValueError
+            if type(exc) in (ValueError, AccessDenied)
             else "Check the manifest, credential and response fields"
         )
         print(
