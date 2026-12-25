@@ -13,6 +13,7 @@ import os
 import re
 import stat
 import sys
+import time
 from pathlib import Path
 from urllib import error, parse, request
 
@@ -39,6 +40,15 @@ class NoRedirect(request.HTTPRedirectHandler):
         raise ValueError("Refused a redirect from the local Engine")
 
 
+def retry_delay(result):
+    """Only the Engine's pre-dispatch token bucket can be retried automatically."""
+    if isinstance(result, dict) and result.get("error") == "rate_limited":
+        ms = result.get("retry_after_ms")
+        if type(ms) is int and 0 <= ms <= 60_000:
+            return (ms + 10) / 1000
+    return None
+
+
 class AccessDenied(ValueError):
     """The caller cannot inspect this scope."""
 
@@ -62,23 +72,30 @@ class Local:
             headers=self.headers,
             data=None if body is None else json.dumps(body).encode(),
         )
-        try:
-            with self.opener.open(req, timeout=45) as response:
-                return json.load(response)
-        except error.HTTPError as exc:
-            if exc.code == 401:
-                raise ValueError(
-                    "HTTP 401. Use a current credential issued by this local Engine"
-                ) from None
-            if exc.code == 403:
-                raise AccessDenied(
-                    "HTTP 403. Check workspace, project grant and data classification"
-                ) from None
-            raise ValueError(
-                f"Engine refused {path.split('?')[0]} (HTTP {exc.code})"
-            ) from None
-        except error.URLError:
-            raise ValueError("Local Engine unavailable") from None
+        for attempt in range(5):
+            try:
+                with self.opener.open(req, timeout=45) as response:
+                    return json.load(response)
+            except error.HTTPError as exc:
+                with exc:
+                    if exc.code == 429 and attempt < 4:
+                        wait = retry_delay(json.load(exc))
+                        if wait is not None:
+                            time.sleep(wait)
+                            continue
+                    if exc.code == 401:
+                        raise ValueError(
+                            "HTTP 401. Use a current credential issued by this local Engine"
+                        ) from None
+                    if exc.code == 403:
+                        raise AccessDenied(
+                            "HTTP 403. Check workspace, project grant and data classification"
+                        ) from None
+                    raise ValueError(
+                        f"Engine refused {path.split('?')[0]} (HTTP {exc.code})"
+                    ) from None
+            except error.URLError:
+                raise ValueError("Local Engine unavailable") from None
 
     def read(self, path, **params):
         return self._send(path + ("?" + parse.urlencode(params) if params else ""))

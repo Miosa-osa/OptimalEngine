@@ -175,6 +175,65 @@ class Enrollment(unittest.TestCase):
         self.assertNotIn("documents", item)
         self.client.write.assert_not_called()
 
+    def test_local_retries_only_an_explicit_engine_rate_limit(self):
+        import io
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+
+        def throttled():
+            return HTTPError(
+                "http://127.0.0.1",
+                429,
+                "slow",
+                {},
+                io.BytesIO(b'{"error":"rate_limited","retry_after_ms":204}'),
+            )
+
+        api = lib.Local(14390, "synthetic")
+        api.opener = Mock()
+        api.opener.open.side_effect = [throttled(), io.BytesIO(b'{"ok":true}')]
+        with patch("time.sleep") as pause:
+            self.assertTrue(api.write("library/capture", {"request_id": "one"})["ok"])
+            self.assertTrue(0.204 <= pause.call_args.args[0] <= 1.0)
+        self.assertIs(
+            api.opener.open.call_args_list[0].args[0],
+            api.opener.open.call_args_list[1].args[0],
+        )
+        api.opener.open.side_effect = (throttled() for _ in range(10))
+        with patch("time.sleep") as pause, self.assertRaisesRegex(ValueError, "429"):
+            api.read("library/status")
+        self.assertLessEqual(pause.call_count, 4)
+        api.opener.open.side_effect = HTTPError(
+            "http://127.0.0.1", 401, "expired", {}, io.BytesIO(b"")
+        )
+        with self.assertRaisesRegex(ValueError, "401"), patch("time.sleep") as pause:
+            api.read("library/status")
+        pause.assert_not_called()
+
+    def test_benchmark_counts_backpressure_in_the_measured_request(self):
+        import io
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+
+        from benchmarks.scripts.library_benchmark import Client
+
+        client = Client(14390, "synthetic")
+        client.opener = Mock()
+        client.opener.open.side_effect = [
+            HTTPError(
+                "http://127.0.0.1",
+                429,
+                "slow",
+                {},
+                io.BytesIO(b'{"error":"rate_limited","retry_after_ms":204}'),
+            ),
+            HTTPError("http://127.0.0.1", 200, "ok", {}, io.BytesIO(b'{"ok":true}')),
+        ]
+        with patch("time.sleep") as pause:
+            self.assertTrue(client.call("library/status")[0]["ok"])
+        self.assertEqual(client.rate_retries, 1)
+        self.assertEqual(pause.call_count, 1)
+
     def scan(self):
         return lib.plan(self.client, self.root, self.manifest)
 

@@ -13,7 +13,11 @@ import os
 import platform
 import sys
 import time
+from pathlib import Path
 from urllib import error, parse, request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.library_enroll import retry_delay
 
 
 def digest(value):
@@ -56,6 +60,7 @@ class Client:
             "Authorization": "Bearer " + (key or os.environ["OPTIMAL_BENCH_KEY"]),
             "Content-Type": "application/json",
         }
+        self.rate_retries = 0
         self.opener = request.build_opener(request.ProxyHandler({}), NoRedirects())
 
     def call(self, path, data=None, query=None, expected=(200, 201)):
@@ -66,18 +71,24 @@ class Client:
             data=None if data is None else json.dumps(data).encode(),
         )
         t0 = time.perf_counter()
-        try:
-            response = self.opener.open(req, timeout=45)
-        except error.HTTPError as e:
-            response = e
-        with response:
-            result = json.load(response)
-            ms = (time.perf_counter() - t0) * 1000
-            if response.status not in expected:
+        for attempt in range(5):
+            try:
+                response = self.opener.open(req, timeout=45)
+            except error.HTTPError as exc:
+                response = exc
+            with response:
+                result = json.load(response)
+                if response.status in expected:
+                    return result, (time.perf_counter() - t0) * 1000
+                if response.status == 429 and attempt < 4:
+                    wait = retry_delay(result)
+                    if wait is not None:
+                        self.rate_retries += 1
+                        time.sleep(wait)
+                        continue
                 raise RuntimeError(
                     f"{path} HTTP {response.status}: {result.get('error')}"
                 )
-        return result, ms
 
 
 def main():
@@ -150,6 +161,7 @@ def main():
         }
         if 0 in ranks:
             failures.append("missing target")
+    report["rate_limit_retries"] = e.rate_retries
     report["failures"] = failures
     print(json.dumps(report, indent=2))
     return int(bool(failures))

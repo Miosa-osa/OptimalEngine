@@ -385,6 +385,9 @@ def main():
         "checks": accept(private, team),
         "search": workload(private, args.size),
     }
+    report["rate_limit_retries"] = sum(
+        client.rate_retries for client in (local, remote, private.api, team.api)
+    )
     print(json.dumps(report, indent=2))
 
 
