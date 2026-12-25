@@ -4116,7 +4116,22 @@ defmodule OptimalEngine.API.Router do
     requested = Map.get(body, "name") || Map.get(body, "path")
 
     with {:ok, target_path} <- OptimalEngine.Backup.resolve_target(requested) do
-      run_backup(conn, target_path, offsite: Map.get(body, "offsite", false) == true)
+      opts = [offsite: Map.get(body, "offsite", false) == true]
+
+      if body["async"] == true do
+        case Actor.engine_admin?(conn) && OptimalEngine.Backup.Jobs.start(target_path, opts) do
+          {:ok, job} ->
+            conn |> put_resp_header("location", job.status_url) |> put_status(202) |> json(job)
+
+          {:error, :busy} ->
+            conn |> put_status(409) |> json(%{error: "backup_in_progress"})
+
+          false ->
+            conn |> put_status(403) |> json(%{error: "engine_operator_required"})
+        end
+      else
+        run_backup(conn, target_path, opts)
+      end
     else
       {:error, {:outside_backup_dir, _dir}} ->
         send_resp(
@@ -4127,6 +4142,14 @@ defmodule OptimalEngine.API.Router do
 
       {:error, reason} ->
         send_resp(conn, 500, Jason.encode!(%{error: inspect(reason)}))
+    end
+  end
+
+  get "/api/backup/jobs/:id" do
+    case Actor.engine_admin?(conn) && OptimalEngine.Backup.Jobs.get(id) do
+      false -> conn |> put_status(403) |> json(%{error: "engine_operator_required"})
+      nil -> conn |> put_status(404) |> json(%{error: "not_found"})
+      job -> conn |> put_resp_header("cache-control", "no-store") |> json(job)
     end
   end
 
@@ -4219,7 +4242,8 @@ defmodule OptimalEngine.API.Router do
         slug: slug,
         name: name,
         kind: kind_atom,
-        workspace_id: Map.get(body, "workspace", "default"),
+        tenant_id: conn.assigns[:current_tenant] || "default",
+        workspace_id: conn.assigns[:workspace_id] || Map.get(body, "workspace", "default"),
         description: Map.get(body, "description")
       }
 
@@ -4793,6 +4817,34 @@ defmodule OptimalEngine.API.Router do
       {:error, reason} -> send_resp(conn, 422, Jason.encode!(%{error: inspect(reason)}))
     end
   end
+
+  # Private library and approved team releases
+  alias OptimalEngine.API.LibraryAPI
+  post("/api/library/identity", do: LibraryAPI.handle(conn, :identity))
+  post("/api/library/release-plan", do: LibraryAPI.handle(conn, :plan))
+  post("/api/library/release", do: LibraryAPI.handle(conn, :release))
+  get("/api/library/releases/:id", do: LibraryAPI.handle(conn, {:download, id}))
+  post("/api/library/receive", do: LibraryAPI.handle(conn, :receive))
+  post("/api/library/terms", do: LibraryAPI.handle(conn, :term))
+  get("/api/library/terms", do: LibraryAPI.handle(conn, :terms))
+  post("/api/library/facts", do: LibraryAPI.handle(conn, :fact))
+  post("/api/library/retract", do: LibraryAPI.handle(conn, :retract))
+  get("/api/library/graph", do: LibraryAPI.handle(conn, :graph))
+  post("/api/library/bind", do: LibraryAPI.handle(conn, :bind))
+  get("/api/library/status", do: LibraryAPI.handle(conn, :status))
+  get("/api/library/search", do: LibraryAPI.handle(conn, :search))
+  post("/api/library/reindex", do: LibraryAPI.handle(conn, :reindex))
+  get("/api/library/proposals", do: LibraryAPI.handle(conn, :proposals))
+  post("/api/library/proposals", do: LibraryAPI.handle(conn, :propose))
+  post("/api/library/review", do: LibraryAPI.handle(conn, :review))
+  post("/api/library/reference", do: LibraryAPI.handle(conn, :reference))
+  get("/api/library/proposals/:id", do: LibraryAPI.handle(conn, {:preview, id}))
+  get("/api/library/history/:id", do: LibraryAPI.handle(conn, {:history, id}))
+  post("/api/library/source-revisions", do: LibraryAPI.handle(conn, :update_source))
+  post("/api/library/erase", do: LibraryAPI.handle(conn, :erase))
+  post("/api/library/capture", do: LibraryAPI.handle(conn, :capture))
+  get("/api/library/documents", do: LibraryAPI.handle(conn, :documents))
+  get("/api/library/revisions/:id", do: LibraryAPI.handle(conn, {:revision, id}))
 
   # ── Operating layer (OptimalEngine.API.OperatingAPI) ──────────────────────
   alias OptimalEngine.API.OperatingAPI

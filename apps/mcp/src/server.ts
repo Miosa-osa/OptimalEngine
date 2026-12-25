@@ -20,6 +20,7 @@ import { registerRecord } from "./tools/record.js";
 import { registerAuthority } from "./tools/authority.js";
 import { registerGovernance } from "./tools/governance.js";
 import { registerSessions } from "./tools/sessions.js";
+import { registerLibrary } from "./tools/library.js";
 import { MCP_VERSION } from "./version.js";
 
 export function createServer(): McpServer {
@@ -28,6 +29,7 @@ export function createServer(): McpServer {
     version: MCP_VERSION,
   });
 
+  registerLibrary(server);
   registerAsk(server);
   registerSearch(server);
   registerGrep(server);

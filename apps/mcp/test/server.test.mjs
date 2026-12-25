@@ -281,3 +281,25 @@ test("configuration follows the CLI rules", async () => {
   assert.equal(elsewhere.engineUrl, "http://127.0.0.1:9");
   assert.equal(elsewhere.apiKey, null);
 });
+
+test("library searches and Change Agent proposals use named scopes and expose no release authority", async () => {
+  const { tools } = await client.listTools();
+  const names = tools.map((tool) => tool.name);
+  for (const name of ["library_search", "library_open", "library_history", "library_propose", "library_list", "library_graph", "library_terms"]) {
+    assert.ok(names.includes(name), name);
+  }
+  for (const action of ["review", "publish", "erase", "release", "receive", "reference"]) {
+    assert.ok(!names.includes("library_" + action));
+  }
+  const scope = {workspace: "default:sales", project:"routing", visibility: "team"};
+  await call("library_search", {...scope, q:"Where does a return go?"});
+  assert.equal(requests[0].path, "/api/library/search");
+  assert.equal(requests[0].query.project, "routing");
+  assert.equal(requests[0].query.visibility, "team");
+  await call("library_open", {...scope, revision_id: "rev_one", section: 2});
+  assert.equal(requests[0].path, "/api/library/revisions/rev_one");
+  assert.equal(requests[0].query.section, "2");
+  await call("library_propose", {...scope, request_id:"plan-1", parent_id:"rev_one", expected_reference:"rev_one", branch:"Returns", reason:"Routing changed", trigger:"policy_changed", evidence:[{revision_id:"rev_source",section:2}], content:"Send to operations."});
+  assert.equal(requests[0].path, "/api/library/proposals");
+  assert.equal(requests[0].body.request_id,"plan-1");
+});

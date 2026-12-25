@@ -1,6 +1,6 @@
 {
   "name": "@optimal-engine/mcp",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "First-party MCP server for Optimal Engine: boot, brief, loops, protocol, search, assemble, read, capture, record, close, authority, memory, retrieval, and wiki tools for agent clients.",
   "main": "dist/index.js",
   "bin": {
@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -344,6 +344,12 @@ export interface RenderSpecsResponse {
 // ---------------------------------------------------------------------------
 
 export const engine = {
+  library(path: string, params: RequestOptions["params"]): Promise<JsonObject> {
+    return request<JsonObject>("/api/library/" + path, { params });
+  },
+  proposeLibraryChange(body: JsonObject): Promise<JsonObject> {
+    return request<JsonObject>("/api/library/proposals", { method: "POST", body });
+  },
   ask(body: {
     query: string;
     workspace: string;

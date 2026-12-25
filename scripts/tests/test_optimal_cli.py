@@ -319,6 +319,26 @@ class RouteMappingTests(CliTestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.fake.requests[0]['path'], path)
 
+    def test_library_commands(self):
+        ws = 'default:sales'
+        opts = ['--workspace', ws, '--project', 'operations']
+        scope = {'workspace': ws, 'project': 'operations', 'visibility': 'private'}
+        self.check(['library', 'list', *opts], 'GET', '/api/library/documents', scope)
+        self.check(['library', 'search', 'new guidelines', *opts], 'GET', '/api/library/search',
+                   dict(scope, q='new guidelines'))
+        self.check(['library', 'open', 'rev_a', '--section', '3', *opts], 'GET',
+                   '/api/library/revisions/rev_a', dict(scope, section='3'))
+        self.check(['library', 'history', 'doc_x', *opts], 'GET', '/api/library/history/doc_x', scope)
+        self.check(['library', 'terms', 'Dispatch', *opts], 'GET', '/api/library/terms',
+                   dict(scope, label='Dispatch'))
+        self.check(['library', 'graph', 'term_x', *opts], 'GET', '/api/library/graph',
+                   dict(scope, id='term_x'))
+        self.check(['library', 'status', '--visibility', 'team', *opts], 'GET', '/api/library/status',
+                   dict(scope, visibility='team'))
+        self.check(['library', 'capture', 'A note', '--request-id', 'r1', '--title', 'Title',
+                    '--source', 'voice/1', '--origin', 'voice', *opts], 'POST', '/api/library/capture',
+                   body=dict(scope, title='Title', source='voice/1', type='note', origin='voice', content='A note', request_id='r1'))
+
     def test_retrieval_commands(self):
         ws = 'default:sales'
         self.check(['search', 'pricing & terms', ws, '-n', '3'], 'GET', '/api/search',

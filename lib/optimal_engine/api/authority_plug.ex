@@ -147,6 +147,10 @@ defmodule OptimalEngine.API.AuthorityPlug do
        when segment in ["mutations", "cursors"],
        do: "sync"
 
+  defp action(_method, ["library", "search"]), do: "search"
+  defp action(_method, ["library", "release"]), do: "share"
+  defp action(_method, ["library", "releases" | _]), do: "export"
+  defp action(_method, ["library", "erase"]), do: "erase"
   defp action(_method, ["sync" | _]), do: "sync"
   defp action("POST", ["connectors", _id, "run"]), do: "write"
 

@@ -1,0 +1,248 @@
+defmodule OptimalEngine.Library.Repository do
+  @moduledoc """
+  The write boundary for the library. The sequence is the commit order inside
+  one space, independent of wall clocks. A repeat returns the original compact
+  receipt. Only an identical request by the same principal can reuse a key.
+  """
+  alias OptimalEngine.Authority.CanonicalJSON
+  alias OptimalEngine.Store
+  alias OptimalEngine.Store.ReadSnapshot
+  alias OptimalEngine.Library.Access
+
+  def id(prefix),
+    do: prefix <> "_" <> Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
+
+  def now, do: DateTime.utc_now() |> DateTime.truncate(:microsecond) |> DateTime.to_iso8601()
+  def digest(bytes), do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+  def fail(reason), do: throw({:library, reason})
+  def check(true, _reason), do: :ok
+  def check(_, reason), do: fail(reason)
+
+  def text(value, max \\ 256) do
+    check(
+      is_binary(value) and byte_size(value) in 1..max and String.valid?(value) and
+        not String.contains?(value, <<0>>) and String.trim(value) != "",
+      :invalid_text
+    )
+
+    value
+  end
+
+  def timestamp(nil, fallback), do: fallback
+
+  def timestamp(value, _) when is_binary(value) do
+    case DateTime.from_iso8601(value) do
+      {:ok, t, _} -> DateTime.to_iso8601(t)
+      _ -> fail(:invalid_timestamp)
+    end
+  end
+
+  def timestamp(_, _), do: fail(:invalid_timestamp)
+
+  def rows(%{reader: snap}, sql, args), do: result(ReadSnapshot.query(snap, sql, args))
+  def rows(%{tx: tx}, sql, args), do: result(Store.txn_query(tx, sql, args))
+  def execute(%{tx: tx}, sql, args), do: result(Store.txn_execute(tx, sql, args))
+  defp result({:ok, value}), do: value
+  defp result({:error, _}), do: fail(:storage_failure)
+
+  def one(q, sql, args) do
+    case rows(q, sql, args) do
+      [row] -> row
+      [] -> fail(:not_found)
+      _ -> fail(:ambiguous)
+    end
+  end
+
+  def read(scope, fun) do
+    ReadSnapshot.run(fn reader ->
+      guarded(fn ->
+        q = %{reader: reader, scope: scope, space: scope.id}
+        fun.(valid_scope(q))
+      end)
+    end)
+  end
+
+  def guarded(fun) do
+    {:ok, fun.()}
+  catch
+    {:library, reason} -> {:error, reason}
+  end
+
+  defp valid_scope(%{scope: s} = q) do
+    [raw] =
+      one(
+        q,
+        """
+          SELECT w.metadata FROM workspaces w JOIN organizations o ON w.organization_id=o.id
+          WHERE w.id=?1 AND w.tenant_id=?2 AND o.id=?3 AND o.tenant_id=?2
+          AND w.status='active' AND o.status='active'
+        """,
+        [s.workspace, s.tenant, s.org]
+      )
+
+    actual =
+      case Jason.decode(raw || "{}") do
+        {:ok, %{"data_class" => c}} when c in ~w(public internal confidential restricted) -> c
+        {:ok, %{"data_class" => _}} -> "restricted"
+        {:ok, %{}} -> "internal"
+        _ -> "restricted"
+      end
+
+    check(actual == s.classification, :forbidden)
+    stored = rows(q, "SELECT classification,node_id FROM library_spaces WHERE id=?1", [s.id])
+
+    node =
+      case stored do
+        [] ->
+          nil
+
+        [[^actual, nil]] ->
+          nil
+
+        [[^actual, id]] ->
+          check(active_node?(q, id), :forbidden)
+          id
+
+        _ ->
+          fail(:forbidden)
+      end
+
+    if s.kind == :user do
+      one(q, "SELECT id FROM principals WHERE tenant_id=?1 AND id=?2 AND kind='user'", [
+        s.tenant,
+        s.actor
+      ])
+    end
+
+    Map.put(q, :node, node)
+  end
+
+  defp active_node?(%{scope: s} = q, id) do
+    rows(
+      q,
+      """
+        SELECT id FROM nodes
+        WHERE tenant_id=?1 AND workspace_id=?2 AND id=?3 AND slug=?4
+          AND status='active' AND lifecycle_state='active' AND kind IN ('project','domain','context')
+      """,
+      [s.tenant, s.workspace, id, s.project]
+    ) == [[id]]
+  end
+
+  # A binding points at an already-authorized node. It never creates a
+  # topology row from a private path or changes a node owned by a workspace.
+  def bind(q, p) do
+    Access.human!(q.scope, "library:manage")
+    id = text(p["node_id"], 512)
+    check(active_node?(q, id), :not_found)
+    check(q.node in [nil, id], :conflict)
+
+    check(
+      execute(
+        q,
+        "UPDATE library_spaces SET node_id=?2 WHERE id=?1 AND (node_id IS NULL OR node_id=?2)",
+        [q.space, id]
+      ) == 1,
+      :conflict
+    )
+
+    receipt = %{"node_id" => id, "sequence" => q.seq}
+    {nil, receipt, receipt}
+  end
+
+  def write(%Access{} = s, op, input, fun) do
+    Store.transaction(fn tx ->
+      guarded(fn ->
+        q = %{tx: tx, scope: s, space: s.id}
+        q = valid_scope(q)
+        request = digest(text(input["request_id"], 128))
+        hash = CanonicalJSON.hash([op, Map.drop(input, ~w(actor_id tenant tenant_id))])
+
+        execute(
+          q,
+          """
+            INSERT INTO library_spaces (id,tenant_id,organization_id,workspace_id,project,owner,visibility,classification)
+            VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO NOTHING
+          """,
+          [s.id, s.tenant, s.org, s.workspace, s.project, s.owner, s.visibility, s.classification]
+        )
+
+        case rows(
+               q,
+               "SELECT fingerprint,response FROM library_events WHERE space_id=?1 AND actor=?2 AND request_id=?3",
+               [s.id, s.actor, request]
+             ) do
+          [[^hash, saved]] -> Jason.decode!(saved)
+          [] -> commit(q, op, request, hash, fun)
+          _ -> fail(:request_conflict)
+        end
+      end)
+    end)
+  end
+
+  # Redact prior receipts, preserving only replay fences. Otherwise a
+  # delayed capture retry could bring back an erased source. No other
+  # project or independently approved team copy is removed.
+  def erase(q, p) do
+    Access.human!(q.scope, "library:manage")
+    check(q.scope.visibility == "private", :forbidden)
+
+    [holds] =
+      one(
+        q,
+        "SELECT count(*) FROM legal_holds h JOIN contexts c ON c.id=h.signal_id WHERE h.tenant_id=?1 AND h.released_at IS NULL AND c.tenant_id=?1 AND c.created_by=?2",
+        [q.scope.tenant, q.scope.actor]
+      )
+
+    check(holds == 0, :forbidden)
+    check(p["confirm_project"] == q.scope.project, :invalid_scope)
+    check(p["expected_sequence"] == q.seq - 1, :conflict)
+    count = execute(q, "DELETE FROM library_documents WHERE space_id=?1", [q.space])
+    execute(q, "DELETE FROM library_terms WHERE space_id=?1", [q.space])
+    execute(q, "DELETE FROM library_labels WHERE space_id=?1", [q.space])
+
+    execute(
+      q,
+      "UPDATE library_events SET details='{}', response='{}', fingerprint='erased', document_id=NULL WHERE space_id=?1",
+      [q.space]
+    )
+
+    result = %{"erased" => count, "sequence" => q.seq}
+    {nil, result, result}
+  end
+
+  defp commit(q, op, request, hash, fun) do
+    check(
+      execute(q, "UPDATE library_spaces SET sequence=sequence+1 WHERE id=?1", [q.space]) == 1,
+      :conflict
+    )
+
+    [seq] = one(q, "SELECT sequence FROM library_spaces WHERE id=?1", [q.space])
+    at = now()
+    ctx = Map.merge(q, %{seq: seq, at: at, event: id("evt"), request: request})
+    {doc_id, details, response} = fun.(ctx)
+
+    execute(
+      q,
+      """
+        INSERT INTO library_events (id,space_id,seq,actor,request_id,operation,fingerprint,document_id,details,response,recorded_at)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+      """,
+      [
+        ctx.event,
+        q.space,
+        seq,
+        q.scope.actor,
+        request,
+        op,
+        hash,
+        doc_id,
+        Jason.encode!(details),
+        Jason.encode!(response),
+        at
+      ]
+    )
+
+    response
+  end
+end

@@ -28,7 +28,7 @@ A key without a `"*"` label grant is also not shown rows above the Engine's ceil
 The recommended grants for a machine key are `{"allowed_security_labels": ["public", "internal", "confidential"], "allowed_partitions": []}`.
 `docs/guides/replication.md` has the rule and the routes it does not cover yet.
 
-Routes: 325
+Routes: 351
 
 | Method | Path | Router | Grant | Workspace |
 | --- | --- | --- | --- | --- |
@@ -81,6 +81,7 @@ Routes: 325
 | GET | `/api/authority/revocations` | AuthorityRouter | read | tenant |
 | GET, PUT | `/api/authority/settings` | AuthorityRouter | GET: read; PUT: authority:admin | tenant |
 | POST | `/api/backup` | Router | admin | tenant |
+| GET | `/api/backup/jobs/:id` | Router | admin | tenant |
 | GET | `/api/backup/offsite` | Router | admin | tenant |
 | POST | `/api/backup/offsite/restore` | Router | admin | tenant |
 | GET | `/api/batch/export/memories` | Router | read | workspace |
@@ -158,6 +159,29 @@ Routes: 325
 | GET | `/api/jobs/dead` | Router | read | workspace |
 | POST | `/api/jobs/dead/:id/replay` | Router | admin | workspace |
 | GET | `/api/l0` | Router | read | workspace |
+| POST | `/api/library/bind` | Router | library:manage | workspace |
+| POST | `/api/library/capture` | Router | write | workspace |
+| GET | `/api/library/documents` | Router | read | workspace |
+| POST | `/api/library/erase` | Router | library:manage | workspace |
+| POST | `/api/library/facts` | Router | library:manage | workspace |
+| GET | `/api/library/graph` | Router | read | workspace |
+| GET | `/api/library/history/:id` | Router | read | workspace |
+| POST | `/api/library/identity` | Router | library:publish | workspace |
+| GET, POST | `/api/library/proposals` | Router | GET: read; POST: write | workspace |
+| GET | `/api/library/proposals/:id` | Router | read | workspace |
+| POST | `/api/library/receive` | Router | library:publish | workspace |
+| POST | `/api/library/reference` | Router | library:review | workspace |
+| POST | `/api/library/reindex` | Router | library:manage | workspace |
+| POST | `/api/library/release` | Router | library:publish | workspace |
+| POST | `/api/library/release-plan` | Router | library:publish | workspace |
+| GET | `/api/library/releases/:id` | Router | library:publish | workspace |
+| POST | `/api/library/retract` | Router | library:manage | workspace |
+| POST | `/api/library/review` | Router | library:review | workspace |
+| GET | `/api/library/revisions/:id` | Router | read | workspace |
+| GET | `/api/library/search` | Router | read | workspace |
+| POST | `/api/library/source-revisions` | Router | write | workspace |
+| GET | `/api/library/status` | Router | read | workspace |
+| GET, POST | `/api/library/terms` | Router | GET: read; POST: library:manage | workspace |
 | GET, POST | `/api/loops` | Router | GET: read; POST: write | workspace |
 | POST | `/api/loops/:id/:action` | Router | write | workspace |
 | POST | `/api/loops/extract` | Router | write | workspace |

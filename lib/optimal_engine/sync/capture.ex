@@ -72,7 +72,9 @@ defmodule OptimalEngine.Sync.Capture do
   @engine_state ~w(sync_capture sync_mutations sync_cursors sync_workspaces sync_peers sync_conflicts
                    sync_runs sync_local_stamp metric_samples uri_redirects federation_peers connectors
                    connector_runs processor_runs jobs dead_letter_jobs workspaces workspace_handles
-                   graph_backfills qdrant_pending_removals sync_holds)
+                   graph_backfills qdrant_pending_removals sync_holds
+                   library_spaces library_documents library_revisions library_proposals
+                   library_labels library_facts library_events library_terms library_releases library_sections)
 
   # Per-Engine as well, but a workspace bundle carries them (a move takes the
   # workspace's whole state). Each is here for a reason:

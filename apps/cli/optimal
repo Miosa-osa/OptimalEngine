@@ -17,7 +17,7 @@
 set -u
 umask 077
 
-OPTIMAL_CLI_VERSION=0.5.1
+OPTIMAL_CLI_VERSION=0.6.0
 DEFAULT_URL=http://127.0.0.1:4200
 
 PROG=${0##*/}
@@ -313,13 +313,13 @@ value_opt() {
       ttl | sender | domain | label | channel | text | since | name | workspaces | date | query | \
       audience | justification | for | slug | days | bandwidth | correlation-id | summary | out | \
       after | until | format | as-of | mode | bucket | from | to | metric | peer | table | \
-      origin) return 0 ;;
+      origin | source | request-id | section | as-of-sequence | project | visibility) return 0 ;;
   esac
   return 1
 }
 bool_opt() {
   case $1 in
-    verbose | pretty | raw | literal | disposable | force | help | version | transcript | apply) return 0 ;;
+    verbose | pretty | raw | literal | disposable | force | help | version | transcript | apply | history | async) return 0 ;;
   esac
   return 1
 }
@@ -1145,6 +1145,10 @@ Loops
   loops extract [ws] [--since]
 
 Retrieve
+  library <command> --project <slug> --workspace <id> [--visibility private|team]
+      list, status, search "question" [--history], open <revision> [--section <n>]
+      history <document>, graph [id], terms [label], proposals, preview <proposal>
+      capture <note|-> --title <name> --source <id> --request-id <id> [--origin voice]
   search "query" [ws] [--limit] [--offset] [--type memory] [--as-of iso8601] [--mode lexical|hybrid|auto]
                                                                         (alias: find)
   grep "query" [ws] [--intent] [--scale] [--modality] [--literal] [--path] [--as-of iso8601]
@@ -1338,6 +1342,41 @@ case $CMD in
         ;;
       *) usage_die "unknown loops command '$_sub'" ;;
     esac
+    ;;
+  library)
+    [ $# -ge 1 ] || usage_die "library requires a command and --project"
+    _sub=$1
+    shift
+    too_many $# 1 "library $_sub"
+    use_ws
+    [ -n "$WS" ] && [ -n "${O_project:-}" ] || usage_die "library requires a workspace and --project <slug>"
+    _v=${O_visibility:-private}
+    case $_v in private|team) ;; *) usage_die "visibility must be private or team" ;; esac
+    case $_sub in
+      proposals) _lp=proposals; set -- after "${O_after:-}" ;;
+      list) _lp=documents; set -- type "${O_type:-}" after "${O_after:-}" ;;
+      search) _lp=search; _q=$(need_text "${1:-}" question) || exit
+              set -- q "$_q" history "${O_history:+true}" ;;
+      open | history | preview)
+        case ${1:-} in ""|*[!A-Za-z0-9_-]*) usage_die "missing or invalid library id" ;; esac
+        case $_sub in
+          open) _lp=revisions/$1; set -- section "${O_section:-}" ;;
+          history) _lp=history/$1; set -- as_of_sequence "${O_as_of_sequence:-}" after "${O_after:-}" ;;
+          preview) _lp=proposals/$1; set -- ;;
+        esac ;;
+      graph) _lp=graph; set -- id "${1:-}" as_of_sequence "${O_as_of_sequence:-}" after "${O_after:-}" ;;
+      terms) _lp=terms; set -- label "${1:-}" after "${O_after:-}" ;;
+      status) _lp=status; set -- ;;
+      capture)
+        [ -n "${O_title:-}" ] && [ -n "${O_source:-}" ] && [ -n "${O_request_id:-}" ] || usage_die "library capture needs --title, --source and --request-id"
+        _text=$(need_text "${1:-}" "note or -") || exit
+        post /api/library/capture "$(jobj workspace "$WS" project "$O_project" visibility "$_v" \
+          title "$O_title" type "${O_type:-note}" source "$O_source" origin "${O_origin:-manual}" \
+          request_id "$O_request_id" content "$_text")"
+        exit 0 ;;
+      *) usage_die "unknown library command '$_sub'" ;;
+    esac
+    get "/api/library/$_lp" "" workspace "$WS" project "$O_project" visibility "$_v" "$@"
     ;;
   search | find)
     too_many $# 2 "$CMD"
@@ -1750,7 +1789,7 @@ case $CMD in
     ;;
   backup)
     too_many $# 0 backup
-    post /api/backup "$(jobj name "${O_name:-}")"
+    post /api/backup "$(jobj name "${O_name:-}" @async "${O_async:+true}")"
     ;;
   start)
     too_many $# 0 start

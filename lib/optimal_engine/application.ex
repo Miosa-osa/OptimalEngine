@@ -116,6 +116,8 @@ defmodule OptimalEngine.Application do
       OptimalEngine.Retrieval.Search,
       # Storage audits started over HTTP, with their results (GET /api/stores/audit/jobs/:id).
       OptimalEngine.StorageAudit.Jobs,
+      {Task.Supervisor, name: OptimalEngine.Backup.Tasks},
+      OptimalEngine.Backup.Jobs,
       OptimalEngine.Pipeline.Intake,
       OptimalEngine.Insight.Simulate,
       {Registry, keys: :unique, name: OptimalEngine.SessionRegistry},

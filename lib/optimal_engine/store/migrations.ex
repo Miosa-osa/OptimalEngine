@@ -158,7 +158,8 @@ defmodule OptimalEngine.Store.Migrations do
       migration_sync_peer_remote_workspace(),
       migration_sync_peer_home(),
       migration_sync_holds(),
-      migration_ledger_redaction()
+      migration_ledger_redaction(),
+      OptimalEngine.Library.Schema.migration()
     ]
 
     # A failing-migration test release appends one migration that fails on
@@ -196,7 +197,7 @@ defmodule OptimalEngine.Store.Migrations do
   # column the older one did not send as it was. A migration that renames,
   # retypes or drops a replicated column, or changes what a value means, is not
   # listed: Engines on either side of it pause until both run it.
-  @sync_bridgeable [91, 92, 93, 94]
+  @sync_bridgeable [91, 92, 93, 94, 95]
 
   @doc "Whether two Engines either side of migration `version` can still sync."
   @spec sync_bridgeable?(integer()) :: boolean()

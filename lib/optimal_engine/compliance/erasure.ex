@@ -93,9 +93,10 @@ defmodule OptimalEngine.Compliance.Erasure do
          :ok <- gate_on_holds(held, force?),
          {:ok, workspaces} <- workspaces_of_contexts(principal_id, tenant_id),
          {:ok, context_ids} <- context_ids(principal_id, tenant_id),
-         {:ok, derived} <- erase_derived(tenant_id, context_ids, workspaces) do
+         {:ok, derived} <- erase_derived(tenant_id, context_ids, workspaces),
+         {:ok, spaces} <- erase_library(tenant_id, principal_id) do
       deleted =
-        %{contexts: 0, vectors: 0, chunk_embeddings: 0, chunks: 0}
+        %{contexts: 0, vectors: 0, chunk_embeddings: 0, chunks: 0, library_spaces: spaces}
         |> Map.merge(do_cascade(principal_id, tenant_id))
         |> Map.merge(derived)
 
@@ -150,6 +151,11 @@ defmodule OptimalEngine.Compliance.Erasure do
        principal_id: principal_id,
        counts:
          Map.merge(derived_counts(principal_id, tenant_id), %{
+           library_spaces:
+             count_where("library_spaces", "tenant_id=?1 AND owner=?2 AND visibility='private'", [
+               tenant_id,
+               principal_id
+             ]),
            contexts:
              count_where("contexts", "tenant_id = ?1 AND created_by = ?2", [
                tenant_id,
@@ -252,6 +258,20 @@ defmodule OptimalEngine.Compliance.Erasure do
          ) do
       {:ok, rows} -> {:ok, List.flatten(rows)}
       {:error, reason} -> {:error, {:erasure_scope_unreadable, reason}}
+    end
+  end
+
+  defp erase_library(tenant_id, principal_id) do
+    with {:ok, count} <-
+           Store.transaction(fn tx ->
+             Store.txn_execute(
+               tx,
+               "DELETE FROM library_spaces WHERE tenant_id=?1 AND owner=?2 AND visibility='private'",
+               [tenant_id, principal_id]
+             )
+           end),
+         :ok <- OptimalEngine.Store.FullText.refresh(["library_fts"]) do
+      {:ok, count}
     end
   end
 

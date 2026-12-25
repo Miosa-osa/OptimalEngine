@@ -23,7 +23,7 @@ defmodule OptimalEngine.API.PermissionPlug do
   # Every scope a route can require (`required_grant/3`), and the unrestricted
   # `*`. A test walks every route of the API reference against this list.
   @known_scopes ~w(* read write admin sync claims:review topology:write connectors:write
-                   data:admin authority:read authority:enforce authority:approve
+                   data:admin library:review library:publish library:manage authority:read authority:enforce authority:approve
                    authority:issue authority:admin)
 
   @doc "The operation scopes a key can hold that this API knows, `*` included."
@@ -143,6 +143,29 @@ defmodule OptimalEngine.API.PermissionPlug do
     mutation = method not in ["GET", "HEAD", "OPTIONS"]
 
     cond do
+      mutation and path in ["/api/library/review", "/api/library/reference"] ->
+        "library:review"
+
+      (mutation and
+         path in [
+           "/api/library/identity",
+           "/api/library/release-plan",
+           "/api/library/release",
+           "/api/library/receive"
+         ]) or String.starts_with?(path, "/api/library/releases/") ->
+        "library:publish"
+
+      mutation and
+          path in [
+            "/api/library/bind",
+            "/api/library/terms",
+            "/api/library/facts",
+            "/api/library/retract",
+            "/api/library/erase",
+            "/api/library/reindex"
+          ] ->
+        "library:manage"
+
       match?(["api", "authority" | _], path_info) ->
         authority_scope(method, tl(tl(path_info)))
 
