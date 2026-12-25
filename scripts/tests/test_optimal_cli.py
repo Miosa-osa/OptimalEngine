@@ -695,6 +695,9 @@ class ConfigTests(CliTestCase):
     def test_usage_errors(self):
         self.engine()
         for args in [['search'], ['bogus'], ['search', 'x', '--nope'], ['-n', 'ten', 'search', 'x'],
+                     ['remember', 'x', '-w', 'west', '--workspace', 'east'],
+                     ['remember', 'x', '--workspace='], ['remember', 'x', '-w', '--force'],
+                     ['library', 'list', '-w', 'west', '--project', 'a', '--project', 'b'],
                      ['loops', 'close', '../x'], ['authority', 'decide'], ['init'], ['chain'],
                      ['chain', '../x'], ['viability', 'history', '--days', 'ten'], ['analyses', 'run'],
                      ['analyses', 'run', '../x'], ['analytics', 'query'], ['analytics', 'query', 'contexts'],

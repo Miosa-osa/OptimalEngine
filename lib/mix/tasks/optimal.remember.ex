@@ -24,7 +24,7 @@ defmodule Mix.Tasks.Optimal.Remember do
   def run(args) do
     Mix.Task.run("app.start")
 
-    {opts, positional, _} =
+    {opts, positional, invalid} =
       OptionParser.parse(args,
         strict: [
           workspace: :string,
@@ -43,6 +43,9 @@ defmodule Mix.Tasks.Optimal.Remember do
         ],
         aliases: [w: :workspace, a: :audience]
       )
+
+    if invalid != [], do: Mix.raise("Invalid remember option")
+    if opts[:workspace] && String.trim(opts[:workspace]) == "", do: Mix.raise("Missing workspace")
 
     cond do
       Keyword.get(opts, :contextual, false) ->
@@ -121,7 +124,7 @@ defmodule Mix.Tasks.Optimal.Remember do
         end
 
       {:error, reason} ->
-        IO.puts("  Failed: #{inspect(reason)}")
+        Mix.raise("remember failed: #{inspect(reason)}")
     end
   end
 
@@ -144,7 +147,7 @@ defmodule Mix.Tasks.Optimal.Remember do
         end
 
       {:error, reason} ->
-        IO.puts("  Failed: #{inspect(reason)}")
+        Mix.raise("remember failed: #{inspect(reason)}")
     end
   end
 

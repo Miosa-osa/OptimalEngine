@@ -268,7 +268,7 @@ json_controls() {
   _jc="s/$(printf '\342\200\250')/\\\\u2028/g;s/$(printf '\342\200\251')/\\\\u2029/g"
   _jn=128
   while [ "$_jn" -le 159 ]; do
-    _jc="$_jc;s/$(printf "\\302\\$(printf '%o' "$_jn")")/\\\\u00$(printf '%02x' "$_jn")/g"
+    _jc="$_jc;s/$(printf '%b' "\\0302\\0$(printf '%o' "$_jn")")/\\\\u00$(printf '%02x' "$_jn")/g"
     _jn=$((_jn + 1))
   done
   LC_ALL=C tr '\001-\010\013-\037\177' '?' | LC_ALL=C sed "$_jc"
@@ -325,6 +325,18 @@ bool_opt() {
 }
 setopt() {
   _so=$1
+  case $_so in
+    workspace | project | visibility | api | url)
+      case $2 in '' | -* | *[[:space:]]*) usage_die "--$_so needs a value" ;; esac
+      case $_so in
+        workspace) _seen=${O_workspace+x} ;;
+        project) _seen=${O_project+x} ;;
+        visibility) _seen=${O_visibility+x} ;;
+        api | url) _seen=${O_api+x} ;;
+      esac
+      [ -z "$_seen" ] || usage_die "--$_so given twice"
+      ;;
+  esac
   [ "$_so" = url ] && _so=api
   _so=$(printf '%s' "$_so" | tr '-' '_')
   eval "O_$_so=\$2"
@@ -425,7 +437,7 @@ use_profile_key() {
 
 resolve_config() {
   _cfg_home=${XDG_CONFIG_HOME:-${HOME:-}/.config}
-  P_URL= P_KEY= P_KEY_FILE= P_WS= PROFILE= PROFILE_EXPLICIT=
+  P_URL='' P_KEY='' P_KEY_FILE='' P_WS='' PROFILE='' PROFILE_EXPLICIT=''
   _pf=${O_profile:-${OPTIMAL_PROFILE:-}}
   if [ -n "$_pf" ]; then
     case $_pf in */*) PROFILE=$_pf ;; *) PROFILE=$_cfg_home/optimal/profiles/$_pf ;; esac
@@ -484,7 +496,7 @@ resolve_config() {
   elif [ -n "$_profile_key_ok" ]; then
     use_profile_key
   else
-    CFG_KEY= CFG_KEY_SRC=
+    CFG_KEY='' CFG_KEY_SRC=''
   fi
   CFG_KEY=$(trim "$CFG_KEY")
   case $CFG_KEY in *"$NL"* | *"$CR"*) die "$EX_CONFIG" "the API key from $CFG_KEY_SRC contains a line break" ;; esac
@@ -501,7 +513,7 @@ resolve_config() {
   elif [ -n "$P_WS" ]; then
     CFG_WS=$P_WS CFG_WS_SRC="profile $PROFILE"
   else
-    CFG_WS= CFG_WS_SRC=
+    CFG_WS='' CFG_WS_SRC=''
   fi
 
   TIMEOUT=${O_timeout:-${OPTIMAL_TIMEOUT:-120}}
@@ -1244,10 +1256,12 @@ EOF
 
 parse_args "$@"
 eval "set -- $POS"
-for _num in limit offset timeout; do
-  eval "_nv=\${O_$_num:-}"
-  int64_ok "$_nv" || usage_die "--$_num takes a whole number, at most 9223372036854775807"
-done
+check_number() {
+  int64_ok "$2" || usage_die "--$1 takes a whole number, at most 9223372036854775807"
+}
+check_number limit "${O_limit:-}"
+check_number offset "${O_offset:-}"
+check_number timeout "${O_timeout:-}"
 
 if [ -n "${O_version:-}" ]; then
   printf '%s %s\n' "$PROG" "$OPTIMAL_CLI_VERSION"

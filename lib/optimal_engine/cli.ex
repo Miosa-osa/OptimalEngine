@@ -99,6 +99,14 @@ defmodule OptimalEngine.CLI do
     "graph_ui" => "graph-ui"
   }
 
+  @prefixes %{
+    "note" => "Note",
+    "lesson" => "Lesson",
+    "decision" => "Decision",
+    "task" => "Task",
+    "close" => "Close-loop"
+  }
+
   @ordered_groups [
     {"Setup", ["setup", "initiate", "init", "bootstrap", "migrate"]},
     {"Intake and signals",
@@ -275,33 +283,23 @@ defmodule OptimalEngine.CLI do
   defp dispatch(sub, rest) do
     case sub do
       "doctor" ->
-        run_sequence([{"status", ["--quick"]}], 0)
+        run_mix_task("status", ["--quick"])
 
       "boot" ->
-        run_sequence([{"status", ["--quick"]}, {"l0", rest}], 0)
+        run_sequence([{"status", ["--quick"]}, {"l0", rest}])
 
       "capture" ->
         run_mix_task("ingest", ensure_text_arg!("signal text", rest))
 
-      "aware" ->
-        args = ensure_text_arg!("signal text", rest)
-        text = Enum.join(args, " ")
-        run_sequence([{"ingest", args}, {"search", [text]}, {"remember", ["Signal: " <> text]}], 0)
+      name when name == "aware" or is_map_key(@prefixes, name) ->
+        case memory_steps(name, rest) do
+          {:error, reason} ->
+            IO.puts(:stderr, "optimal: " <> reason)
+            System.halt(64)
 
-      "note" ->
-        remember_with_prefix("Note: ", rest)
-
-      "lesson" ->
-        remember_with_prefix("Lesson: ", rest)
-
-      "decision" ->
-        remember_with_prefix("Decision: ", rest)
-
-      "task" ->
-        remember_with_prefix("Task: ", rest)
-
-      "close" ->
-        remember_with_prefix("Close-loop: ", rest)
+          steps ->
+            run_sequence(steps)
+        end
 
       _ ->
         dispatch_mix_task(sub, rest)
@@ -323,58 +321,67 @@ defmodule OptimalEngine.CLI do
 
   # ── Mix Delegation ───────────────────────────────────────────────────────
 
-  defp run_mix_task(canonical, rest) do
-    task = mix_task_name(canonical)
+  # Keep the argv for each task separate. A workspace selector must never
+  # become part of the query or the memory it is intended to scope.
+  @doc false
+  def memory_steps("aware", args) do
+    {opts, text, invalid} =
+      OptionParser.parse(args,
+        strict: [
+          workspace: :string,
+          genre: :string,
+          title: :string,
+          node: :string,
+          type: :string,
+          extract_claims: :boolean
+        ],
+        aliases: [w: :workspace, g: :genre, t: :title, n: :node]
+      )
 
-    case System.find_executable("mix") do
-      nil ->
-        IO.puts(:stderr, "optimal: cannot find 'mix' on PATH")
-        IO.puts(:stderr, "Install Elixir/Mix or run the OTP release/API deployment instead.")
-        System.halt(69)
+    if text == [] or invalid != [] or opts[:workspace] == "" do
+      {:error, "expected signal text and valid capture options"}
+    else
+      workspace = opts[:workspace] || "default"
+      signal = Enum.join(text, " ")
 
-      _mix ->
-        {_output, status} =
-          System.cmd("mix", [task | rest],
-            into: IO.stream(:stdio, :line),
-            stderr_to_stdout: true
-          )
-
-        System.halt(status)
+      [
+        {"ingest", args},
+        {"search", [signal, "--workspace", workspace, "--limit", "5"]},
+        {"remember", ["Signal: " <> signal, "--workspace", workspace, "--force"]}
+      ]
     end
   end
 
-  defp run_sequence([], status), do: System.halt(status)
-
-  defp run_sequence([{canonical, rest} | remaining], _status) do
-    case run_mix_task_inline(canonical, rest) do
-      0 -> run_sequence(remaining, 0)
-      status -> System.halt(status)
-    end
+  def memory_steps(name, [text | args]) when is_map_key(@prefixes, name) do
+    if text == "" or String.starts_with?(text, "-"),
+      do: {:error, "expected memory text before options"},
+      else: [{"remember", [@prefixes[name] <> ": " <> text | args]}]
   end
 
-  defp run_mix_task_inline(canonical, rest) do
-    task = mix_task_name(canonical)
+  def memory_steps(_, _), do: {:error, "missing memory text"}
 
-    case System.find_executable("mix") do
-      nil ->
-        IO.puts(:stderr, "optimal: cannot find 'mix' on PATH")
-        IO.puts(:stderr, "Install Elixir/Mix or run the OTP release/API deployment instead.")
-        69
+  defp run_mix_task(canonical, args), do: run_sequence([{canonical, args}])
 
-      _mix ->
-        {_output, status} =
-          System.cmd("mix", [task | rest],
-            into: IO.stream(:stdio, :line),
-            stderr_to_stdout: true
-          )
+  defp run_sequence(steps) do
+    mix = System.find_executable("mix")
 
-        status
+    unless mix do
+      IO.puts(:stderr, "optimal: cannot find 'mix' on PATH")
+      IO.puts(:stderr, "Install Elixir/Mix or run the OTP release/API deployment instead.")
+      System.halt(69)
     end
-  end
 
-  defp remember_with_prefix(prefix, rest) do
-    args = ensure_text_arg!("memory text", rest)
-    run_mix_task("remember", [prefix <> Enum.join(args, " ")])
+    for {canonical, args} <- steps do
+      {_, status} =
+        System.cmd(mix, [mix_task_name(canonical) | args],
+          into: IO.stream(:stdio, :line),
+          stderr_to_stdout: true
+        )
+
+      if status != 0, do: System.halt(status)
+    end
+
+    System.halt(0)
   end
 
   defp ensure_text_arg!(label, []) do
