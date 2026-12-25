@@ -17,6 +17,27 @@ Each suite records its qualification level and any remaining limitation so a har
 
 This directory contains dependency-free benchmark harnesses for measuring Optimal Engine quality, speed, safety, and reliability.
 
+## Governed library measurements
+
+Run these separately from the release scorecard on fresh, authenticated, disposable loopback Engines.
+Set `OPTIMAL_BENCH_KEY` for the first Engine and `OPTIMAL_BENCH_TEAM_KEY` for the second.
+Use independent keys and stores.
+The scripts create synthetic data and reject the normal port 4200.
+Give the inventory test a third clean store and change `OPTIMAL_BENCH_KEY` to that store's operator credential.
+
+| Script under `benchmarks/scripts` | Arguments | Proof |
+| --- | --- | --- |
+| `library_benchmark.py` | `--disposable --port 14321 --size 96` | Repeat a common source workload on the old and new versions and compare identical corpus digests. |
+| `library_acceptance.py` | `--disposable --private-port 14321 --team-port 14322 --size 2500` | Measure ingestion, exact retrieval and citation reopening, then verify private and team isolation across a transfer. |
+| `library_lifecycle.py` | `--disposable --port 14321 --size 48` | Time a transcript, a proposed change, its review and the selection of a new reference, then check the old citation and historical reference. |
+| `library_semantic.py` | `--disposable --port 14321` | Compare a small paraphrase set with a local model, rejecting unexpected keyword fallback. |
+| `library_inventory.py` | `--disposable --port 14323 --size 39` | Reconcile folders with bound projects and verify source updates, reimport, excluded files and exact citations across the organization. |
+
+Latency includes HTTP and rate-limit waits.
+First-pass requests run against a new corpus on an already started server.
+Review timings exclude human reading time.
+The paraphrases and synthetic labels test specific behavior and cannot establish accuracy for an unrelated corpus.
+
 ## TrueMemory-compatible external evaluation
 
 The TrueMemory program is separate from the twelve internal release families.

@@ -165,7 +165,10 @@ def main():
         )
         all_scopes = ask(client, spec, "vocabulary")
         require(
-            all(len(item["hits"]) == 1 for item in all_scopes),
+            all(
+                len(item["hits"]) == 1 and item["verified_citations"] == 1
+                for item in all_scopes
+            ),
             "Workspace coverage incomplete",
         )
         require(
@@ -183,6 +186,9 @@ def main():
                     "source_updates": 1,
                     "hidden_inputs_visible": 0,
                     "matched_scopes": len(all_scopes),
+                    "verified_citations": sum(
+                        item["verified_citations"] for item in all_scopes
+                    ),
                     "wrong_scope_hits": 0,
                     "seconds": round(duration, 3),
                 },

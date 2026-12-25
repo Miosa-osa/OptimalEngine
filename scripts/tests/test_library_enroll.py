@@ -237,6 +237,64 @@ class Enrollment(unittest.TestCase):
     def scan(self):
         return lib.plan(self.client, self.root, self.manifest)
 
+    def test_ask_checks_every_citation_against_scope_and_section_bytes(self):
+        text = self.source.read_bytes().decode()
+        hit = {
+            "revision_id": "rev_123",
+            "document_id": "doc_123",
+            "digest": lib.sha(text.encode()),
+            "section": 1,
+            "section_digest": lib.sha(text.encode()),
+            "quote": text[:8],
+            "url": "https://invalid.example/path",
+        }
+        opened = {
+            **self.status,
+            "revision_id": "rev_123",
+            "document_id": "doc_123",
+            "digest": hit["digest"],
+            "section": {"number": 1, "text": text, "digest": hit["section_digest"]},
+        }
+
+        def reply(path, **params):
+            if path == "library/search":
+                self.assertEqual(params["mode"], "hybrid")
+                return {
+                    **self.status,
+                    "hits": [hit],
+                    "mode": "lexical",
+                    "fallback": "disabled",
+                }
+            if path == "library/revisions/rev_123":
+                self.assertEqual(params["section"], 1)
+                self.assertEqual(params["workspace"], "default:ops")
+                return opened
+            return self.response(path, **params)
+
+        self.client.read.side_effect = reply
+        results = lib.ask(self.client, self.manifest, "Desk", mode="hybrid")
+        self.assertEqual(results[0]["verified_citations"], 1)
+        self.assertEqual(results[0]["fallback"], "disabled")
+        self.assertTrue(
+            results[0]["hits"][0]["url"].startswith("/api/library/revisions/rev_123?")
+        )
+        for change in [
+            {"document_id": "doc_changed"},
+            {"digest": "other"},
+            {"workspace_id": "other"},
+            {"classification": "restricted"},
+            {"section": {**opened["section"], "number": 2}},
+            {"section": {**opened["section"], "text": text.rstrip()}},
+        ]:
+            with self.subTest(change), self.assertRaises(ValueError):
+                original = opened.copy()
+                try:
+                    opened.update(change)
+                    lib.ask(self.client, self.manifest, "Desk", mode="hybrid")
+                finally:
+                    opened.update(original)
+        self.client.write.assert_not_called()
+
     def test_read_only_plan_is_bound_to_bytes_owner_and_target(self):
         first = self.scan()
         self.client.write.assert_not_called()

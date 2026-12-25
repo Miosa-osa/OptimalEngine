@@ -60,6 +60,7 @@ Use `read` for readers, add `write` for capture and proposals, and assign the hu
 `library:review` permits decisions and selecting a reference.
 `library:publish` permits preparing, approving and receiving transfers.
 An agent principal cannot act as the human reviewer or publisher.
+Every library requires an explicit project grant, including on a local Engine that allows older resources without ACLs.
 The project grant applies to the project, while each private library remains owner-specific.
 A group deny takes precedence.
 Require authentication on shared deployments.
@@ -126,6 +127,10 @@ Unchanged files are skipped.
 Changed notes, conversations and source records append to their existing source history.
 Changes to authored documents require a proposal.
 The command does not enable syncing or automatically release content.
+The `--ask` command searches each authorized project listed in the manifest and reopens every cited section in its original scope.
+It checks the document, revision, quoted prefix and exact section bytes before printing results grouped by workspace.
+Use `--mode hybrid` or `--mode semantic` with `--ask` to request local embeddings and check each result for a fallback.
+The default is lexical.
 
 ## Follow a change from evidence to reference
 

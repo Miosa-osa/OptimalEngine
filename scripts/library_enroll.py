@@ -495,20 +495,62 @@ def plan(client, root, spec):
     return Inventory(client, report, writes)
 
 
-def ask(client, spec, question):
-    results = []
-    for _, scope, status in scopes(client, spec):
-        matches = client.read("library/search", **scope, q=scalar(question, 512))
-        require(
-            matches["workspace_id"] == scope["workspace"]
-            and matches["project"] == scope["project"]
-            and matches["organization_id"] == scope["organization_id"]
-            and matches["tenant_id"] == status["tenant_id"]
-            and matches["visibility"] == "private",
-            "Unexpected result scope",
+def verified_search(client, scope, status, question, mode="lexical"):
+    """Resolve evidence under the authorized scope, without following result links."""
+    require(mode in ("lexical", "hybrid", "semantic"), "Unknown search mode")
+    expected = {
+        k: status[k]
+        for k in (
+            "workspace_id",
+            "project",
+            "tenant_id",
+            "organization_id",
+            "classification",
+            "visibility",
         )
-        results.append(dict(scope, hits=matches["hits"]))
-    return results
+    }
+    matches = client.read("library/search", **scope, q=scalar(question, 512), mode=mode)
+    require(
+        all(matches.get(k) == v for k, v in expected.items())
+        and matches["visibility"] == "private",
+        "Unexpected result scope",
+    )
+    hits = []
+    for hit in matches["hits"]:
+        rev, number = hit["revision_id"], hit["section"]
+        require(
+            isinstance(rev, str)
+            and re.fullmatch(r"rev_[A-Za-z0-9_-]{1,128}", rev)
+            and type(number) is int
+            and 1 <= number <= 999999,
+            "Invalid evidence address",
+        )
+        path = "library/revisions/" + rev
+        params = {**scope, "section": number}
+        opened = client.read(path, **params)
+        section = opened["section"]
+        require(
+            all(opened.get(k) == v for k, v in expected.items())
+            and opened["revision_id"] == rev
+            and opened["document_id"] == hit["document_id"]
+            and opened["digest"] == hit["digest"]
+            and section["number"] == number
+            and sha(section["text"].encode())
+            == section["digest"]
+            == hit["section_digest"]
+            and hit["quote"]
+            and section["text"].startswith(hit["quote"]),
+            "The cited revision, source or section changed",
+        )
+        hits.append({**hit, "url": "/api/" + path + "?" + parse.urlencode(params)})
+    return {**matches, "hits": hits, "verified_citations": len(hits)}
+
+
+def ask(client, spec, question, mode="lexical"):
+    return [
+        {**scope, **verified_search(client, scope, status, question, mode)}
+        for _, scope, status in scopes(client, spec)
+    ]
 
 
 def main():
@@ -527,7 +569,10 @@ def main():
     )
     group.add_argument("--apply", metavar="REVIEWED_SHA256")
     group.add_argument("--ask", metavar="QUESTION")
+    parser.add_argument("--mode", choices=["lexical", "hybrid", "semantic"])
     args = parser.parse_args()
+    if args.mode and args.ask is None:
+        parser.error("--mode requires --ask")
     try:
         if args.inventory is None:
             require(
@@ -556,7 +601,7 @@ def main():
         path = args.manifest.resolve(strict=True)
         spec = json.loads(path.read_text(encoding="utf-8"))
         if args.ask is not None:
-            result = ask(client, spec, args.ask)
+            result = ask(client, spec, args.ask, args.mode or "lexical")
         else:
             review = plan(client, path.parent, spec)
             result = (

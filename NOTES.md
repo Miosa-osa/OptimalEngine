@@ -82,3 +82,6 @@ The release and mix backfill boot the full application (HTTP listener, triple st
   Section search is a projection that can be rebuilt without changing a citation.
   A controlled release carries selected text and an independently verifiable fingerprint, while private history stays local.
   Operators can use asynchronous backup status to wait for a large verified snapshot without retaining the initiating HTTP connection.
+- 2026-12-25 - Project grants for the governed library are explicit on local and authenticated Engines, even when older resources allow access without an ACL.
+  Multi-project questions reopen each reported citation under its own project grant and verify the exact section bytes.
+  The lifecycle benchmark separates the time to record a proposal, approve a revision and make its citation searchable.
