@@ -146,14 +146,12 @@ defmodule OptimalEngine.MemoryCore.ClaimExtractor do
     # This is purely additive and never blocks the extraction pipeline.
     contradicts_edges = build_contradicts_edges(claim, source_package)
 
-    with :ok <- Store.insert_source_package(source_package),
-         :ok <- Store.insert_claim(claim),
-         :ok <- Store.insert_relationship_edge(edge),
-         :ok <- insert_edges(depends_on_edges),
-         :ok <- insert_edges(contradicts_edges),
-         :ok <- Store.insert_derivation_entry(ledger) do
-      {:ok, claim}
-    end
+    Store.insert_extraction(
+      source_package,
+      claim,
+      [edge | depends_on_edges ++ contradicts_edges],
+      ledger
+    )
   end
 
   # Query accepted facts for the same subject_anchor + action_class; emit a
@@ -170,7 +168,7 @@ defmodule OptimalEngine.MemoryCore.ClaimExtractor do
         object_anchor: nil
       }
 
-      case Store.list_current_facts_for_claim(probe) do
+      case Store.list_current_facts_for_claim(probe, tenant_id: claim.tenant_id) do
         {:ok, facts} ->
           claim_ref = ref("claim", claim.id)
 
@@ -200,17 +198,6 @@ defmodule OptimalEngine.MemoryCore.ClaimExtractor do
     end
   rescue
     _ -> []
-  end
-
-  defp insert_edges([]), do: :ok
-
-  defp insert_edges(edges) do
-    Enum.reduce_while(edges, :ok, fn edge, :ok ->
-      case Store.insert_relationship_edge(edge) do
-        :ok -> {:cont, :ok}
-        {:error, _} = error -> {:halt, error}
-      end
-    end)
   end
 
   defp ref(type, id), do: DerivationLedgerEntry.object_ref(type, id)

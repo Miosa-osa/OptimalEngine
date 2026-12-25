@@ -57,8 +57,10 @@ defmodule OptimalEngine.Library.Access do
              ~w(labels security_labels classification partition partitions data_class),
              &Map.has_key?(params, &1)
            ) || {:error, :invalid_scope},
-         true <- kind(key, tenant) != :unknown || {:error, :forbidden},
-         true <- readable?(conn, key, ws) || {:error, :forbidden} do
+         kind = kind(key, tenant),
+         true <- kind != :unknown || {:error, :forbidden},
+         classification = AuthorityPlug.data_class(ws),
+         true <- readable?(conn, key, classification) || {:error, :forbidden} do
       owner = if visibility == "team", do: "", else: actor
       id = CanonicalJSON.hash([tenant, org, ws, project, visibility, owner])
 
@@ -72,10 +74,10 @@ defmodule OptimalEngine.Library.Access do
          permission: permission,
          visibility: visibility,
          owner: owner,
-         classification: AuthorityPlug.data_class(ws),
+         classification: classification,
          id: id,
          grants: key.scopes,
-         kind: kind(key, tenant)
+         kind: kind
        }}
     else
       {:error, reason}
@@ -142,11 +144,11 @@ defmodule OptimalEngine.Library.Access do
   def valid_slug?(s),
     do: is_binary(s) and byte_size(s) in 1..96 and Regex.match?(~r/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/, s)
 
-  defp readable?(conn, key, ws) do
+  defp readable?(conn, key, classification) do
     labels = Reader.scope(conn).labels
 
     ("*" in key.scopes or "read" in key.scopes) and
-      ("*" in labels or AuthorityPlug.data_class(ws) in labels)
+      ("*" in labels or classification in labels)
   end
 
   defp kind(%{principal_id: nil}, _), do: :key

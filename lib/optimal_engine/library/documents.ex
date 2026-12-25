@@ -12,7 +12,6 @@ defmodule OptimalEngine.Library.Documents do
   @origins ~w(file voice connector api manual)
   @max_sections 1024
   @doc_columns "id,title,kind,master_id,reference_id,metadata,created_at"
-  def kinds, do: @kinds
 
   def capture(q, p) do
     check(q.scope.visibility == "private", :forbidden)

@@ -18,7 +18,7 @@ defmodule OptimalEngine.Library.Graph do
     "governs" => {~w(policy), ~w(process system project asset)}
   }
 
-  def ontology do
+  defp ontology do
     Map.new(@ontology, fn {key, {s, o}} -> {key, %{"subject" => s, "object" => o}} end)
   end
 

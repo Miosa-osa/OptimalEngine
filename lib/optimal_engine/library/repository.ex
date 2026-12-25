@@ -12,7 +12,7 @@ defmodule OptimalEngine.Library.Repository do
   def id(prefix),
     do: prefix <> "_" <> Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
 
-  def now, do: DateTime.utc_now() |> DateTime.truncate(:microsecond) |> DateTime.to_iso8601()
+  defp now, do: DateTime.utc_now() |> DateTime.truncate(:microsecond) |> DateTime.to_iso8601()
   def digest(bytes), do: :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
   def fail(reason), do: throw({:library, reason})
   def check(true, _reason), do: :ok
@@ -62,7 +62,7 @@ defmodule OptimalEngine.Library.Repository do
     end)
   end
 
-  def guarded(fun) do
+  defp guarded(fun) do
     {:ok, fun.()}
   catch
     {:library, reason} -> {:error, reason}
