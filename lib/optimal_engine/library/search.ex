@@ -61,6 +61,7 @@ defmodule OptimalEngine.Library.Search do
 
     Map.merge(Access.describe(q.scope), %{
       "node_id" => q.node,
+      "node_kind" => q.node_kind,
       "principal_id" => q.scope.actor,
       "permissions" => Access.permissions(q),
       "sequence" => sequence,

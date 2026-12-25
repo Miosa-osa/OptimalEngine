@@ -969,4 +969,87 @@ defmodule OptimalEngine.API.LibraryTest do
     call(ctx, :post, "reindex", Map.put(args, "request_id", "rebuild"))
     assert %{"semantic" => %{"indexed" => 0, "sections" => 2}} = call(ctx, :get, "status")
   end
+
+  test "active product, operations and learning nodes can anchor a project without changing their kind",
+       ctx do
+    for kind <- [:product, :operation, :learning, :person] do
+      slug = Atom.to_string(kind)
+
+      {:ok, node} =
+        OptimalEngine.Topology.Node.upsert(%{
+          workspace_id: ctx.ws.id,
+          tenant_id: ctx.ws.tenant_id,
+          name: slug,
+          slug: slug,
+          kind: kind
+        })
+
+      bind = %{"project" => slug, "node_id" => node.id, "request_id" => "bind-" <> slug}
+
+      if kind == :person do
+        call(ctx, :post, "bind", bind, 404)
+      else
+        call(ctx, :post, "bind", bind)
+        status = call(ctx, :get, "status", %{"project" => slug})
+        assert status["node_id"] == node.id
+        assert status["node_kind"] == slug
+      end
+    end
+  end
+
+  test "hierarchy cannot loop through an older label and a retraction frees the path", ctx do
+    {_, source} = capture_pair(ctx)
+
+    team = fn key, version ->
+      call(ctx, :post, "terms", %{
+        "key" => key,
+        "type" => "team",
+        "label" => "#{key} v#{version}",
+        "definition" => "Operations team",
+        "expected_version" => version - 1,
+        "request_id" => "term-#{key}-#{version}"
+      })["id"]
+    end
+
+    a = team.("north", 1)
+    b = team.("south", 1)
+    c = team.("west", 1)
+
+    assert_edge = fn sub, obj, rel, key, status ->
+      call(
+        ctx,
+        :post,
+        "facts",
+        %{
+          "subject" => sub,
+          "predicate" => rel,
+          "object" => obj,
+          "request_id" => key,
+          "evidence" => %{"revision_id" => source["revision_id"], "section" => 1}
+        },
+        status
+      )
+    end
+
+    for predicate <- ["reports-to", "part-of"] do
+      first = assert_edge.(a, b, predicate, predicate <> "-ab", 200)
+      assert_edge.(b, c, predicate, predicate <> "-bc", 200)
+
+      newest =
+        if predicate == "reports-to",
+          do: team.("north", 2),
+          else: call(ctx, :get, "terms", %{"key" => "north"})["id"]
+
+      assert assert_edge.(c, newest, predicate, predicate <> "-cycle", 422)["error"] ==
+               "hierarchy_cycle"
+
+      call(ctx, :post, "retract", %{
+        "id" => first["id"],
+        "reason" => "Reorganized",
+        "request_id" => predicate <> "-retract"
+      })
+
+      assert_edge.(c, newest, predicate, predicate <> "-ca", 200)
+    end
+  end
 end

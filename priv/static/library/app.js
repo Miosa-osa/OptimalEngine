@@ -267,6 +267,7 @@ function overview() {
           ["Workspace", state.workspace_id],
           ["Project", scope.project],
           ["Node", state.node_id || "Unbound"],
+          ["Node type", state.node_kind || "Unbound"],
           ["Owner", privateView() ? state.principal_id : "Team"],
           ["Class", state.classification],
           ["Rights", state.permissions.join(", ")],
@@ -534,7 +535,7 @@ async function openRevision(id, hit) {
           line(pill(doc.type), meta(revTitle(rev))),
           title(doc.title),
           small(
-            (master ? "Original" : "Variation") +
+            (master ? "Original" : rev.branch === "source" ? "Source update" : "Variation") +
               (current ? " · Current reference" : " · Historical copy") +
               " · " +
               when(rev.effective_at)

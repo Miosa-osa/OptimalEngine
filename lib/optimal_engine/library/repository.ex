@@ -91,17 +91,16 @@ defmodule OptimalEngine.Library.Repository do
     check(actual == s.classification, :forbidden)
     stored = rows(q, "SELECT classification,node_id FROM library_spaces WHERE id=?1", [s.id])
 
-    node =
+    {node, kind} =
       case stored do
         [] ->
-          nil
+          {nil, nil}
 
         [[^actual, nil]] ->
-          nil
+          {nil, nil}
 
         [[^actual, id]] ->
-          check(active_node?(q, id), :forbidden)
-          id
+          {id, node_kind(q, id) || fail(:forbidden)}
 
         _ ->
           fail(:forbidden)
@@ -115,7 +114,7 @@ defmodule OptimalEngine.Library.Repository do
     end
 
     Access.authorize!(q)
-    Map.put(q, :node, node)
+    Map.merge(q, %{node: node, node_kind: kind})
   end
 
   # Set only the direct project grant. A deny from a group still wins.
@@ -164,16 +163,21 @@ defmodule OptimalEngine.Library.Repository do
     {nil, Map.put(receipt, "reason", reason), receipt}
   end
 
-  defp active_node?(%{scope: s} = q, id) do
-    rows(
-      q,
-      """
-        SELECT id FROM nodes
-        WHERE tenant_id=?1 AND workspace_id=?2 AND id=?3 AND slug=?4
-          AND status='active' AND lifecycle_state='active' AND kind IN ('project','domain','context')
-      """,
-      [s.tenant, s.workspace, id, s.project]
-    ) == [[id]]
+  # A project can also be a continuing product, process or research topic.
+  # Keep the existing node type and never use a person as a project root.
+  defp node_kind(%{scope: s} = q, id) do
+    case rows(
+           q,
+           """
+             SELECT kind FROM nodes
+             WHERE tenant_id=?1 AND workspace_id=?2 AND id=?3 AND slug=?4
+               AND status='active' AND lifecycle_state='active'
+           """,
+           [s.tenant, s.workspace, id, s.project]
+         ) do
+      [[kind]] when kind in ~w(project domain context product operation learning) -> kind
+      _ -> nil
+    end
   end
 
   # A binding points at an already-authorized node. It never creates a
@@ -181,7 +185,7 @@ defmodule OptimalEngine.Library.Repository do
   def bind(q, p) do
     Access.human!(q.scope, "library:manage")
     id = text(p["node_id"], 512)
-    check(active_node?(q, id), :not_found)
+    check(is_binary(node_kind(q, id)), :not_found)
     check(q.node in [nil, id], :conflict)
 
     check(

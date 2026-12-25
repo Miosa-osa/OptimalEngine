@@ -33,6 +33,10 @@ defmodule OptimalEngine.Library.Graph do
       :invalid_relationship
     )
 
+    if p["predicate"] in ["reports-to", "part-of"] do
+      check_hierarchy(q, p["predicate"], s["key"], o["key"])
+    end
+
     check(is_map(p["evidence"]), :evidence_required)
     r = Documents.revision(q, p["evidence"]["revision_id"])
     section = Documents.section!(r, p["evidence"]["section"])
@@ -42,7 +46,7 @@ defmodule OptimalEngine.Library.Graph do
     check(
       rows(
         q,
-        "SELECT id FROM library_facts WHERE space_id=?1 AND subject=?2 AND predicate=?3 AND object_id=?4 AND retracted IS NULL LIMIT 1",
+        "SELECT id FROM library_facts WHERE space_id=?1 AND subject=?2 AND predicate=?3 AND object_id=?4 AND retracted IS NULL ORDER BY asserted LIMIT 1",
         [q.space, s["id"], p["predicate"], o["id"]]
       ) == [],
       :conflict
@@ -70,6 +74,30 @@ defmodule OptimalEngine.Library.Graph do
 
     receipt = %{"id" => id, "sequence" => q.seq, "effective_at" => effective}
     {r["document_id"], Map.merge(receipt, Map.take(p, ~w(subject predicate object))), receipt}
+  end
+
+  # A new parent must never lead back to its child, including via facts
+  # pinned to an earlier version of the same term. UNION deduplicates visits.
+  defp check_hierarchy(q, predicate, child, parent) do
+    result =
+      rows(
+        q,
+        """
+          WITH RECURSIVE ancestors(term_key) AS (
+            SELECT term_key FROM library_terms WHERE space_id=?1 AND term_key=?2
+            UNION
+            SELECT o.term_key FROM ancestors a
+              JOIN library_terms s ON s.space_id=?1 AND s.term_key=a.term_key
+              JOIN library_facts f ON f.space_id=?1 AND f.subject=s.id
+              JOIN library_terms o ON o.space_id=?1 AND o.id=f.object_id
+              WHERE f.predicate=?3 AND f.retracted IS NULL
+          )
+          SELECT count(*) FROM ancestors WHERE term_key=?4
+        """,
+        [q.space, parent, predicate, child]
+      )
+
+    check(result == [[0]], :hierarchy_cycle)
   end
 
   def retract(q, p) do
