@@ -41,7 +41,7 @@ defmodule OptimalEngine.Storage.OpenBaoLiveTest do
 
   setup do
     previous = Map.new(@env, &{&1, System.get_env(&1)})
-    run = Integer.to_string(System.unique_integer([:positive]))
+    run = Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
     kv = "optimal-it-kv-#{run}"
     transit = "optimal-it-transit-#{run}"
 
@@ -228,9 +228,15 @@ defmodule OptimalEngine.Storage.OpenBaoLiveTest do
 
       assert OpenBao.availability() == {:error, :openbao_sealed}
     after
-      admin(:post, "/v1/sys/unseal", %{key: @unseal_key})
+      assert admin(:post, "/v1/sys/unseal", %{key: @unseal_key}) == 200
       # Forget the outage window this test opened.
       Secrets.flush_cache()
+      # An unsealed Raft node can still be a read-only follower. Wait for
+      # leadership before on_exit removes the mounts and the next test writes.
+      assert Enum.any?(1..100, fn _ ->
+               Process.sleep(50)
+               admin(:get, "/v1/sys/health") == 200
+             end)
     end
   end
 end
