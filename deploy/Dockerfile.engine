@@ -24,6 +24,7 @@ RUN apt-get update -qq && \
     apt-get install -y --no-install-recommends \
         build-essential \
         cmake \
+        curl \
         git \
         libssl-dev \
         zlib1g-dev \
@@ -35,18 +36,6 @@ RUN apt-get update -qq && \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-
-# Release identity baked into the build. The release reports these through
-# /api/version, so an operator can compare a running Engine with the image
-# that was published. Pass them from CI:
-#   docker build -f deploy/Dockerfile.engine \
-#     --build-arg OPTIMAL_ENGINE_GIT_SHA=$(git rev-parse HEAD) \
-#     --build-arg OPTIMAL_ENGINE_BUILD_TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
-#     --build-arg OPTIMAL_RELEASE_CHANNEL=stable -t optimal-engine .
-# Unset values fall back to the checkout's commit and the build clock.
-ARG OPTIMAL_ENGINE_GIT_SHA=
-ARG OPTIMAL_ENGINE_BUILD_TIMESTAMP=
-ARG OPTIMAL_RELEASE_CHANNEL=dev
 
 # The rebar3 pre-hook of :rocksdb shells out to git inside /app; the build
 # context copies only mix.exs/lib/config/priv, so .git never arrives and the
@@ -66,7 +55,23 @@ RUN --mount=type=cache,target=/root/.hex \
     --mount=type=cache,target=/root/.mix \
     mix deps.get --only prod
 
-# Compile deps separately so app-code changes don't bust this layer
+# CRoaring fetches CPM during configuration without retrying transient DNS
+# failures. Seed its cache with the exact bytes pinned by the locked source.
+# CMake checks the hash again before including the module.
+ENV CPM_SOURCE_CACHE=/app/.cpm
+RUN set -eu; \
+    module=deps/rocksdb/deps/CRoaring/cmake/CPM.cmake; \
+    version="$(sed -n 's/^set(CPM_DOWNLOAD_VERSION \([0-9.]*\))$/\1/p' "$module")"; \
+    hash="$(sed -n 's/^set(CPM_HASH_SUM "\([0-9a-f]*\)")$/\1/p' "$module")"; \
+    test -n "$version" && test "${#hash}" -eq 64 || exit 1; \
+    mkdir -p "$CPM_SOURCE_CACHE/cpm"; \
+    out="$CPM_SOURCE_CACHE/cpm/CPM_$version.cmake"; \
+    curl --fail --location --proto '=https' --retry 5 --retry-all-errors \
+      --connect-timeout 15 --max-time 60 --silent --show-error \
+      "https://github.com/cpm-cmake/CPM.cmake/releases/download/v$version/CPM.cmake" -o "$out"; \
+    echo "$hash  $out" | sha256sum -c -
+
+# Keep the release arguments below this layer to reuse native builds safely.
 RUN --mount=type=cache,target=/root/.hex \
     --mount=type=cache,target=/root/.mix \
     mix deps.compile
@@ -81,6 +86,15 @@ COPY README.md  ./README.md
 # Compile-time release identity (OptimalEngine.Version reads it). There is no .git in the
 # build context, so the commit comes in as a build argument.
 COPY engine-contract.json ./engine-contract.json
+# Release identity baked into the build. The release reports these through
+# /api/version, so an operator can compare a running Engine with the image
+# that was published. Pass them from CI:
+#   docker build -f deploy/Dockerfile.engine \
+#     --build-arg OPTIMAL_ENGINE_GIT_SHA=$(git rev-parse HEAD) \
+#     --build-arg OPTIMAL_ENGINE_BUILD_TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+#     --build-arg OPTIMAL_RELEASE_CHANNEL=stable -t optimal-engine .
+# Unset values fall back to the checkout's commit and the build clock.
+ARG OPTIMAL_ENGINE_BUILD_TIMESTAMP=
 ARG OPTIMAL_ENGINE_GIT_SHA=unknown
 ENV OPTIMAL_ENGINE_GIT_SHA=${OPTIMAL_ENGINE_GIT_SHA}
 ARG OPTIMAL_RELEASE_CHANNEL=dev
