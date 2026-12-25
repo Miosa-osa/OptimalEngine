@@ -6,6 +6,45 @@ defmodule OptimalEngine.Memory.IntakeTest do
   defp ws, do: "test-intake-#{:erlang.unique_integer([:positive])}"
 
   describe "remember/2 governed intake" do
+    test "duplicate detection stays inside the tenant even for matching workspace names" do
+      other = ws()
+      {:ok, _} = OptimalEngine.Tenancy.Tenant.create(%{id: other, name: other})
+      attrs = %{workspace_id: ws(), content: "Delivery cutoff is Thursday at noon."}
+
+      write = fn tenant ->
+        Memory.remember(Map.put(attrs, :tenant_id, tenant), force: true, versioned_projection: true)
+      end
+
+      # A legacy versioned row can predate governed intake.
+      assert {:ok, first} = OptimalEngine.Memory.Versioned.create(attrs)
+      assert {:ok, second} = write.(other)
+      assert second.action == :add
+      refute second.dedup.existing
+      refute second.memory.id == first.id
+      assert {:ok, again} = write.(other)
+      assert again.action == :skip
+      assert again.memory.id == second.memory.id
+    end
+
+    test "workspace-only calls put the source, claim and projected memory in the same tenant" do
+      tenant = ws()
+      {:ok, _} = OptimalEngine.Tenancy.Tenant.create(%{id: tenant, name: tenant})
+      workspace = tenant <> ":notes"
+      attrs = %{workspace_id: workspace, content: "New clients get a planning call on day two."}
+      assert {:ok, result} = Memory.remember(attrs, force: true, versioned_projection: true)
+      assert result.memory.tenant_id == tenant
+      assert result.source_package.tenant_id == tenant
+      assert result.pending_claim.tenant_id == tenant
+
+      assert {:ok, memory} = Memory.create(%{attrs | content: "Client handoff"})
+
+      assert {:ok, [[^tenant, ^tenant]]} =
+               OptimalEngine.Store.raw_query(
+                 "SELECT s.tenant_id, c.tenant_id FROM source_packages s JOIN claims c ON c.source_package_id=s.id WHERE s.workspace_id=?1 AND s.source_uri=?2",
+                 [workspace, "memory://#{memory.id}"]
+               )
+    end
+
     test "preserves low-salience filler as rejected source evidence" do
       workspace_id = ws()
 

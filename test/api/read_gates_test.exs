@@ -116,6 +116,60 @@ defmodule OptimalEngine.API.ReadGatesTest do
     }
   end
 
+  test "editing or promoting a record cannot expose a hidden memory or page", ctx do
+    reader = mint(ctx, @machine, nil, ["read", "write"])
+    writer = mint(ctx, @machine, nil, ["write"])
+
+    send_as = fn token, memory, action, params ->
+      body = Jason.encode!(Map.put(params, :workspace, ctx.ws))
+
+      conn(:post, "/api/memory/#{memory.id}/#{action}", body)
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("authorization", "Bearer " <> token)
+      |> Router.call(@opts)
+    end
+
+    for {token, memory, slug} <- [
+          {reader, ctx.plain, "deal-room-#{ctx.n}"},
+          {reader, ctx.secret, "public-#{ctx.n}"},
+          {writer, ctx.plain, "docs-calendar-#{ctx.n}"}
+        ] do
+      reply = send_as.(token, memory, "promote", %{slug: slug})
+      refute reply.resp_body =~ ctx.secret.content
+      assert reply.status == 404
+    end
+
+    assert send_as.(reader, ctx.secret, "extend", %{content: "extra note"}).status == 404
+    assert send_as.(reader, ctx.plain, "promote", %{slug: "public-#{ctx.n}"}).status == 200
+  end
+
+  test "a repeated write returns an existing record only to a permitted reader", ctx do
+    reader = mint(ctx, @machine, nil, ["read", "write"])
+    writer = mint(ctx, @machine, nil, ["write"])
+
+    repeat = fn token, path, memory ->
+      body = Jason.encode!(%{workspace: ctx.ws, content: memory.content, force: true})
+
+      conn(:post, path, body)
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("authorization", "Bearer " <> token)
+      |> Router.call(@opts)
+    end
+
+    for path <- ["/api/memory", "/api/memory/remember"] do
+      for {token, memory} <- [{reader, ctx.secret}, {reader, ctx.team}, {writer, ctx.plain}] do
+        reply = repeat.(token, path, memory)
+        refute reply.resp_body =~ memory.id
+        assert reply.status == 409
+        assert Jason.decode!(reply.resp_body) == %{"error" => "memory_conflict"}
+      end
+
+      visible = repeat.(reader, path, ctx.plain)
+      assert visible.status in [200, 201]
+      assert visible.resp_body =~ ctx.plain.id
+    end
+  end
+
   describe "a record by id" do
     test "a memory the key may not see is not found", ctx do
       bare = mint(ctx, %{})
@@ -163,6 +217,52 @@ defmodule OptimalEngine.API.ReadGatesTest do
       assert get_as(page, nil).status == 200
     end
 
+    test "wiki discovery and re-curation enforce the same citation permissions as reading", ctx do
+      reader = mint(ctx, %{}, nil, ["read", "write"])
+      pages = get_json("/api/wiki?" <> ws(ctx) <> "&limit=1", reader)
+      assert Enum.map(pages["pages"], & &1["slug"]) == ["docs-calendar-#{ctx.n}"]
+      assert pages["pagination"]["total"] == 1
+      assert pages["pagination"]["has_more"] == false
+      assert get_json("/api/wiki?" <> ws(ctx) <> "&offset=1", reader)["pages"] == []
+      path = "/api/wiki/curate?" <> ws(ctx) <> "&slug=deal-room-#{ctx.n}"
+
+      reply =
+        conn(:post, path)
+        |> put_req_header("authorization", "Bearer " <> reader)
+        |> Router.call(@opts)
+
+      assert reply.status == 404
+      refute reply.resp_body =~ "deal-room"
+    end
+
+    test "contradictions and stale counts follow the page's evidence", ctx do
+      for slug <- ["docs-calendar-#{ctx.n}", "deal-room-#{ctx.n}"] do
+        {:ok, _} =
+          Store.raw_query(
+            """
+            INSERT INTO surfacing_events (tenant_id, workspace_id, subscription_id, trigger, envelope_slug, category)
+            VALUES ('default', ?1, 'fixture', 'contradiction_detected', ?2, 'contradictions')
+            """,
+            [ctx.ws, slug]
+          )
+      end
+
+      {:ok, _} =
+        Store.raw_query("UPDATE wiki_pages SET last_curated = '2000-01-01' WHERE workspace_id=?1", [
+          ctx.ws
+        ])
+
+      reader = mint(ctx, %{})
+      url = "/api/wiki/contradictions?" <> ws(ctx)
+      body = get_json(url, reader)
+      assert Enum.map(body["contradictions"], & &1["page_slug"]) == ["docs-calendar-#{ctx.n}"]
+      assert body["pagination"]["total"] == 1
+      assert get_json(url, mint(ctx, %{"allowed_security_labels" => ["restricted"]}))["count"] == 2
+      stale = get_json("/api/wiki/stale?" <> ws(ctx), reader)
+      assert stale["stale_count"] == 1
+      assert Enum.map(stale["pages"], & &1["slug"]) == ["docs-calendar-#{ctx.n}"]
+    end
+
     test "the access lists apply to a record as well", ctx do
       principal = "user:denied-record-#{ctx.n}"
       token = mint(ctx, %{"allowed_security_labels" => ["restricted"]}, principal)
@@ -178,6 +278,32 @@ defmodule OptimalEngine.API.ReadGatesTest do
 
       assert get_as("/api/memory/#{ctx.secret.id}?" <> ws(ctx), token).status == 404
       assert get_as("/api/memory/#{ctx.secret.id}?" <> ws(ctx), nil).status == 200
+    end
+
+    test "memory history and links require access to both endpoints", ctx do
+      principal = "user:history-#{ctx.n}"
+      reader = mint(ctx, %{}, principal)
+      path = "/api/memory/#{ctx.plain.id}"
+
+      for view <- ["versions", "relations"] do
+        assert get_as("/api/memory/#{ctx.secret.id}/#{view}?" <> ws(ctx), reader).status == 404
+      end
+
+      {:ok, next} = OptimalEngine.Memory.update(ctx.plain.id, %{content: "Moved to next week"})
+      assert length(get_json(path <> "/versions?" <> ws(ctx), reader)["versions"]) == 2
+
+      :ok =
+        ACL.deny(%{
+          resource_uri: "optimal://memory/#{ctx.ws}/#{next.id}",
+          principal_id: principal,
+          tenant_id: "default"
+        })
+
+      assert [first] = get_json(path <> "/versions?" <> ws(ctx), reader)["versions"]
+      assert first["id"] == ctx.plain.id
+
+      assert %{"outbound" => [], "inbound" => []} =
+               get_json(path <> "/relations?" <> ws(ctx), reader)
     end
   end
 
@@ -947,7 +1073,7 @@ defmodule OptimalEngine.API.ReadGatesTest do
     end
   end
 
-  defp mint(ctx, metadata, principal \\ nil) do
+  defp mint(ctx, metadata, principal \\ nil, scopes \\ ["read"]) do
     principal = principal || "user:reader-#{System.unique_integer([:positive])}"
 
     {:ok, _} =
@@ -962,7 +1088,7 @@ defmodule OptimalEngine.API.ReadGatesTest do
       ApiKey.mint(%{
         tenant_id: "default",
         name: "reader #{System.unique_integer([:positive])}",
-        scopes: ["read"],
+        scopes: scopes,
         workspace_scope: [ctx.ws],
         principal_id: principal,
         metadata: metadata

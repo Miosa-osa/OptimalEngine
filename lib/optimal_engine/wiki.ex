@@ -63,11 +63,8 @@ defmodule OptimalEngine.Wiki do
   @doc """
   Curate a page AND persist the result end-to-end.
 
-  This closes the curation loop that `curate/3` alone leaves open: it runs the
-  curator, persists the new page version via `Store.put/1`, and writes one
-  `citations` row per cited chunk (the hot back-link from a wiki page to its
-  Tier-2 chunks). Without this step the `{{cite:}}` markers in the page body
-  have no queryable provenance rows backing them.
+  The page version and its citation links commit together.
+  Earlier citations remain attached because the new text can retain their claims.
 
   Returns `{:ok, %{page: Page.t(), citations_persisted: non_neg_integer(),
   outcome: Curator.outcome()}}` or `{:error, reason}`.
@@ -78,23 +75,17 @@ defmodule OptimalEngine.Wiki do
     outcome = Curator.curate(page, citations, opts)
 
     if outcome.ok? do
-      curated = outcome.page
-      audience = Map.get(outcome.metadata, :audience, curated.audience)
+      curated = %{
+        outcome.page
+        | audience: Map.get(outcome.metadata, :audience, outcome.page.audience)
+      }
 
-      with :ok <- Store.put(curated),
-           :ok <- Store.clear_citations(curated.tenant_id, curated.slug, audience),
-           :ok <-
-             Store.put_citations(
-               curated.tenant_id,
-               curated.slug,
-               audience,
-               citations
-             ) do
+      with :ok <- Store.put(curated, citations) do
         {:ok,
          %{
            page: curated,
            citations_persisted: length(citations),
-           outcome: outcome
+           outcome: %{outcome | page: curated}
          }}
       end
     else

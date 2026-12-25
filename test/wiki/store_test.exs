@@ -25,6 +25,68 @@ defmodule OptimalEngine.Wiki.StoreTest do
     assert fetched.version == 1
   end
 
+  test "identical names and versions belong to independent workspaces" do
+    slug = "private-#{System.unique_integer([:positive])}"
+
+    page = %Page{
+      tenant_id: "default",
+      workspace_id: "a",
+      slug: slug,
+      audience: "default",
+      version: 1,
+      body: "first"
+    }
+
+    :ok = Store.put(page)
+    other = %{page | workspace_id: "b", body: "second"}
+    :ok = Store.record_curation_attempt(other)
+    assert {:ok, %{frontmatter: fm}} = Store.latest("default", slug, "default", "a")
+    refute Map.has_key?(fm, Store.attempt_key())
+    assert :ok = Store.put(other)
+    assert {:ok, %{body: "second"}} = Store.latest("default", slug, "default", "b")
+    assert {:ok, %{body: "first"}} = Store.latest("default", slug, "default", "a")
+  end
+
+  test "curating a page and its citations succeeds or rolls back together in its workspace" do
+    slug = "evidence-#{System.unique_integer([:positive])}"
+    ws = "default:#{slug}"
+
+    page = %Page{
+      tenant_id: "default",
+      workspace_id: ws,
+      slug: slug,
+      audience: "default",
+      version: 1,
+      body: "first"
+    }
+
+    :ok = Store.put(page)
+
+    for {id, owner} <- [{slug, ws}, {"other-#{slug}", "default:other"}] do
+      {:ok, _} =
+        OptimalEngine.Store.raw_query(
+          "INSERT INTO chunks (id, tenant_id, workspace_id, signal_id, scale, text) VALUES (?1, 'default', ?2, 's', 'document', 't')",
+          [id, owner]
+        )
+    end
+
+    cite = fn id -> %{chunk_id: id, text: "evidence", uri: "optimal://chunks/#{id}"} end
+    assert {:ok, %{page: next}} = Wiki.curate_and_persist(page, [cite.(slug)], deterministic: true)
+
+    for id <- ["absent-#{slug}", "other-#{slug}"] do
+      assert {:error, _} =
+               Wiki.curate_and_persist(next, [cite.(slug), cite.(id)], deterministic: true)
+
+      assert {:ok, %{version: 2}} = Store.latest("default", slug, "default", ws)
+
+      assert {:ok, [[^ws, ^slug]]} =
+               OptimalEngine.Store.raw_query(
+                 "SELECT workspace_id, chunk_id FROM citations WHERE wiki_slug=?1",
+                 [slug]
+               )
+    end
+  end
+
   test "list/1 returns latest per (slug, audience) pair" do
     suffix = System.unique_integer([:positive])
 

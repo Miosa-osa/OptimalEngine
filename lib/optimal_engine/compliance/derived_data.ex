@@ -525,7 +525,7 @@ defmodule OptimalEngine.Compliance.DerivedData do
          {:ok, pages} <-
            rows(
              txn,
-             "SELECT DISTINCT tenant_id, wiki_slug, wiki_audience FROM citations " <>
+             "SELECT DISTINCT tenant_id, workspace_id, wiki_slug, wiki_audience FROM citations " <>
                "WHERE chunk_id IN (SELECT id FROM chunks WHERE signal_id IN #{set(1)})",
              [ctx]
            ),
@@ -668,18 +668,20 @@ defmodule OptimalEngine.Compliance.DerivedData do
   # rebuilt from the chunks that remain.
   defp delete_pages(txn, pages) do
     Enum.reduce_while(pages, {:ok, %{wiki_pages: 0, citations: 0}}, fn
-      [tenant_id, slug, audience], {:ok, acc} ->
+      [tenant_id, workspace_id, slug, audience], {:ok, acc} ->
+        params = [tenant_id, workspace_id, slug, audience]
+
         with {:ok, page_count} <-
                Store.txn_execute(
                  txn,
-                 "DELETE FROM wiki_pages WHERE tenant_id = ?1 AND slug = ?2 AND audience = ?3",
-                 [tenant_id, slug, audience]
+                 "DELETE FROM wiki_pages WHERE tenant_id = ?1 AND workspace_id = ?2 AND slug = ?3 AND audience = ?4",
+                 params
                ),
              {:ok, citation_count} <-
                Store.txn_execute(
                  txn,
-                 "DELETE FROM citations WHERE tenant_id = ?1 AND wiki_slug = ?2 AND wiki_audience = ?3",
-                 [tenant_id, slug, audience]
+                 "DELETE FROM citations WHERE tenant_id = ?1 AND workspace_id = ?2 AND wiki_slug = ?3 AND wiki_audience = ?4",
+                 params
                ) do
           {:cont,
            {:ok,

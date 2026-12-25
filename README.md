@@ -27,7 +27,7 @@ Project the state   -> Markdown, wiki pages, dashboards, exports, APIs
 
 ## Source contract (`v0.6.0`)
 
-This checkout tracks application `0.6.0`, API `v1`, contract schema `1`, expected migration `96` ([CHANGELOG.md](CHANGELOG.md), [MIOSA Forge Releases](https://forge.miosa.ai/osa/optimal-engine/releases), [GitHub Releases](https://github.com/Miosa-osa/OptimalEngine/releases)).
+This checkout tracks application `0.6.0`, API `v1`, contract schema `1`, expected migration `97` ([CHANGELOG.md](CHANGELOG.md), [MIOSA Forge Releases](https://forge.miosa.ai/osa/optimal-engine/releases), [GitHub Releases](https://github.com/Miosa-osa/OptimalEngine/releases)).
 
 Run Optimal Engine locally with a 1-click signed Local Engine install inside MIOSA Desktop (prebuilt `darwin-arm64` and `linux-x64` OTP bundles with Ed25519-verified checksums), or deploy managed Cloud Optimal Engine on MIOSA for always-on team and agent workspaces.
 
@@ -109,7 +109,7 @@ The [Quick Start](#quick-start) covers requirements, every CLI surface, and depl
 
 | | |
 | --- | --- |
-| Release | Current source contract: application `0.6.0`, API `v1`, contract schema `1`, expected migration `96`. See [engine-contract.json](engine-contract.json), [release identity](docs/guides/versioning-and-releases.md), and [document authority](docs/guides/agent-control-plane.md). |
+| Release | Current source contract: application `0.6.0`, API `v1`, contract schema `1`, expected migration `97`. See [engine-contract.json](engine-contract.json), [release identity](docs/guides/versioning-and-releases.md), and [document authority](docs/guides/agent-control-plane.md). |
 | Built today | [What Is Built](#what-is-built), [Architecture](#architecture), [Product Surfaces](#product-surfaces) |
 | Clients | `apps/cli/optimal` for any running Engine over HTTP, an MCP server in `apps/mcp`, and `bin/optimal` for source checkouts ([client CLI and MCP guide](docs/guides/cli.md)) |
 | License | [Apache 2.0](LICENSE) |

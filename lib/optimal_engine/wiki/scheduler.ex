@@ -70,7 +70,7 @@ defmodule OptimalEngine.Wiki.Scheduler do
 
   Options:
     * `:max_stale_days` — override days threshold (default from workspace config)
-    * `:tenant_id`      — tenant to scope (default: `"default"`)
+    * `:tenant_id`      - tenant to scope (defaults to the workspace owner)
   """
   @spec stale_pages(String.t(), keyword()) :: [Page.t()]
   def stale_pages(workspace_id, opts \\ []) do
@@ -78,8 +78,15 @@ defmodule OptimalEngine.Wiki.Scheduler do
   end
 
   @doc "Trigger an immediate curation scan for a workspace without waiting for the tick."
-  @spec force_run(String.t()) :: :ok
-  def force_run(workspace_id) do
+  @spec force_run(String.t() | Page.t()) :: :ok
+  def force_run(%Page{} = page) do
+    GenServer.cast(
+      __MODULE__,
+      {:force_page, page.tenant_id, page.workspace_id, page.slug, page.audience, page.version}
+    )
+  end
+
+  def force_run(workspace_id) when is_binary(workspace_id) do
     GenServer.cast(__MODULE__, {:force_run, workspace_id})
   end
 
@@ -110,7 +117,7 @@ defmodule OptimalEngine.Wiki.Scheduler do
 
   @impl true
   def handle_call({:stale_pages, workspace_id, opts}, _from, state) do
-    tenant_id = Keyword.get(opts, :tenant_id, "default")
+    tenant_id = Keyword.get_lazy(opts, :tenant_id, fn -> Workspace.tenant_of(workspace_id) end)
     cur_cfg = curation_config(workspace_id)
 
     max_stale_days =
@@ -125,6 +132,19 @@ defmodule OptimalEngine.Wiki.Scheduler do
   end
 
   @impl true
+  def handle_cast({:force_page, tenant, workspace, slug, audience, version}, state) do
+    # Only the exact page that passed the request's read gate may be queued.
+    with true <- OptimalEngine.Scope.serves?(workspace),
+         true <- Map.get(curation_config(workspace), :enabled, true),
+         {:ok, %Page{version: ^version} = page} <-
+           WikiStore.latest(tenant, slug, audience, workspace),
+         [_ | _] = citations <- curation_material(page) do
+      Task.start(fn -> curate_page(page, citations, workspace) end)
+    end
+
+    {:noreply, state}
+  end
+
   def handle_cast({:force_run, workspace_id}, state) do
     Logger.info("[Wiki.Scheduler] force_run requested for workspace=#{workspace_id}")
     run_workspace_scan(workspace_id)
@@ -136,9 +156,14 @@ defmodule OptimalEngine.Wiki.Scheduler do
     state = cancel_timer(state)
 
     Logger.debug("[Wiki.Scheduler] tick — scanning all active workspaces")
-    OptimalEngine.Background.guard("Wiki.Scheduler", :skipped, &run_all_workspaces/0)
 
-    next_ms = next_interval_ms()
+    next_ms =
+      OptimalEngine.Background.guard(
+        "Wiki.Scheduler",
+        @default_interval_minutes * 60_000,
+        &run_all_workspaces/0
+      )
+
     timer_ref = Process.send_after(self(), :tick, next_ms)
 
     {:noreply, %{state | timer_ref: timer_ref, last_run: DateTime.utc_now()}}
@@ -147,27 +172,40 @@ defmodule OptimalEngine.Wiki.Scheduler do
   # ── Core scanning logic ──────────────────────────────────────────────────────
 
   defp run_all_workspaces do
-    case Workspace.list(status: :active) do
+    sql = """
+    SELECT w.id, w.tenant_id FROM workspaces w JOIN organizations o
+      ON w.organization_id = o.id AND w.tenant_id = o.tenant_id
+    WHERE w.status = 'active' AND o.status = 'active'
+    ORDER BY w.id
+    """
+
+    case RawStore.raw_query(sql) do
       {:ok, workspaces} ->
-        Enum.each(workspaces, fn ws -> run_workspace_scan(ws.id) end)
+        workspaces
+        |> Enum.filter(fn [id, _] -> OptimalEngine.Scope.serves?(id) end)
+        |> Enum.map(fn [id, tenant] ->
+          config = curation_config(id)
+          run_workspace_scan(id, tenant_id: tenant, config: config)
+          Map.get(config, :interval_minutes, @default_interval_minutes)
+        end)
+        |> Enum.min(fn -> @default_interval_minutes end)
+        |> Kernel.*(60_000)
 
       {:error, reason} ->
         Logger.warning("[Wiki.Scheduler] failed to list workspaces: #{inspect(reason)}")
+        @default_interval_minutes * 60_000
     end
   end
 
   defp run_workspace_scan(workspace_id, opts \\ []) do
-    cur_cfg = curation_config(workspace_id)
+    cur_cfg = Keyword.get_lazy(opts, :config, fn -> curation_config(workspace_id) end)
 
-    if Map.get(cur_cfg, :enabled, true) do
+    if OptimalEngine.Scope.serves?(workspace_id) and Map.get(cur_cfg, :enabled, true) do
       max_stale_days = Map.get(cur_cfg, :max_stale_days, @default_max_stale_days)
       max_pages = Map.get(cur_cfg, :max_pages_per_cycle, @default_max_pages_per_cycle)
       sync? = Keyword.get(opts, :sync, false)
 
-      # We use the workspace id as both workspace_id and tenant_id for now.
-      # The default workspace has tenant "default"; multi-tenant support
-      # can layer in a workspace→tenant lookup here later.
-      tenant_id = "default"
+      tenant_id = Keyword.get_lazy(opts, :tenant_id, fn -> Workspace.tenant_of(workspace_id) end)
 
       stale =
         tenant_id
@@ -219,39 +257,10 @@ defmodule OptimalEngine.Wiki.Scheduler do
   #   2. it has no citations, or at least one context in a cited node has
   #      been ingested since last_curated
   #
-  # Cited nodes are derived from the citations table:
-  #   citation → chunk → signal (context) → node
-  #
-  # We do this in two queries to keep each query readable:
-  #   Query 1 — pages older than max_stale_days
-  #   Query 2 — for each, check if new signals exist in cited nodes
   defp find_stale_pages(tenant_id, workspace_id, max_stale_days) do
-    age_sql = """
-    SELECT w.tenant_id, w.workspace_id, w.slug, w.audience, w.version,
-           w.frontmatter, w.body, w.last_curated, w.curated_by
-    FROM wiki_pages w
-    INNER JOIN (
-      SELECT tenant_id, workspace_id, slug, audience, MAX(version) AS max_version
-      FROM wiki_pages
-      WHERE tenant_id = ?1 AND workspace_id = ?2
-      GROUP BY tenant_id, workspace_id, slug, audience
-    ) latest
-      ON w.tenant_id    = latest.tenant_id
-     AND w.workspace_id = latest.workspace_id
-     AND w.slug         = latest.slug
-     AND w.audience     = latest.audience
-     AND w.version      = latest.max_version
-    WHERE datetime(w.last_curated) < datetime('now', ?3)
-    ORDER BY w.last_curated ASC
-    """
-
-    age_param = "-#{max_stale_days} days"
-
-    case RawStore.raw_query(age_sql, [tenant_id, workspace_id, age_param]) do
-      {:ok, rows} ->
-        rows
-        |> Enum.map(&row_to_page/1)
-        |> Enum.filter(&Freshness.needs_curation?/1)
+    case WikiStore.older_than(tenant_id, workspace_id, max_stale_days) do
+      {:ok, pages} ->
+        Enum.filter(pages, &Freshness.needs_curation?/1)
 
       {:error, reason} ->
         Logger.warning("[Wiki.Scheduler] stale query failed: #{inspect(reason)}")
@@ -271,7 +280,7 @@ defmodule OptimalEngine.Wiki.Scheduler do
     if outcome.ok? and outcome.metadata[:reason] != :no_new_citations do
       committed = %{outcome.page | frontmatter: clear_attempt(outcome.page.frontmatter)}
 
-      case WikiStore.put(committed) do
+      case WikiStore.put(committed, citations) do
         :ok ->
           Logger.info(
             "[Wiki.Scheduler] re-curation committed: page=#{page.slug} v#{outcome.page.version}"
@@ -319,36 +328,23 @@ defmodule OptimalEngine.Wiki.Scheduler do
   end
 
   defp gather_node_citations(%Page{} = page) do
-    node = page_node(page)
+    sql = """
+    SELECT ch.id, ch.text, ctx.node
+    FROM contexts ctx JOIN chunks ch ON ch.signal_id = ctx.id
+      AND ch.tenant_id = ctx.tenant_id AND ch.workspace_id = ctx.workspace_id
+    WHERE ctx.tenant_id = ?1 AND ctx.workspace_id = ?2 AND (?3 IS NULL OR ctx.node = ?3)
+      AND ch.scale = 'paragraph'
+    ORDER BY ctx.created_at DESC, ch.id
+    LIMIT #{@material_limit}
+    """
 
-    {sql, params} =
-      if node do
-        {"""
-         SELECT DISTINCT ch.id, ch.text, ctx.node, ctx.created_at
-         FROM contexts ctx
-         JOIN chunks ch ON ch.signal_id = ctx.id
-         WHERE ctx.tenant_id = ?1 AND ctx.workspace_id = ?2 AND ctx.node = ?3
-           AND ch.scale = 'paragraph'
-         ORDER BY ctx.created_at DESC
-         LIMIT #{@material_limit}
-         """, [page.tenant_id, page.workspace_id, node]}
-      else
-        {"""
-         SELECT DISTINCT ch.id, ch.text, ctx.node, ctx.created_at
-         FROM contexts ctx
-         JOIN chunks ch ON ch.signal_id = ctx.id
-         WHERE ctx.tenant_id = ?1 AND ctx.workspace_id = ?2
-           AND ch.scale = 'paragraph'
-         ORDER BY ctx.created_at DESC
-         LIMIT #{@material_limit}
-         """, [page.tenant_id, page.workspace_id]}
-      end
-
-    case RawStore.raw_query(sql, params) do
-      {:ok, rows} -> Enum.map(rows, fn [id, text, n, _at] -> citation(id, text, n) end)
+    case RawStore.raw_query(sql, [page.tenant_id, page.workspace_id, page_node(page)]) do
+      {:ok, rows} -> citations(rows)
       _ -> []
     end
   end
+
+  defp citations(rows), do: Enum.map(rows, fn [id, text, node] -> citation(id, text, node) end)
 
   defp page_node(%Page{frontmatter: fm}) when is_map(fm) do
     case Map.get(fm, "node_slug") do
@@ -367,66 +363,7 @@ defmodule OptimalEngine.Wiki.Scheduler do
   defp gather_new_citations(%Page{last_curated: nil}), do: []
 
   defp gather_new_citations(%Page{} = page) do
-    # The order's column is selected: PostgreSQL orders a DISTINCT only by
-    # what it selects.
-    sql = """
-    SELECT DISTINCT ch.id, ch.text, ctx.node, ctx.created_at
-    FROM contexts ctx
-    JOIN chunks ch ON ch.signal_id = ctx.id
-    WHERE ctx.node IN (
-      SELECT DISTINCT ctx2.node
-      FROM contexts ctx2
-      JOIN chunks ch2  ON ch2.signal_id = ctx2.id
-      JOIN citations   cit ON cit.chunk_id = ch2.id
-      WHERE cit.wiki_slug     = ?1
-        AND cit.wiki_audience = ?2
-        AND cit.tenant_id     = ?3
-    )
-    AND datetime(ctx.created_at) > datetime(?4)
-    AND ctx.workspace_id = ?5
-    AND ch.scale = 'paragraph'
-    ORDER BY ctx.created_at ASC
-    LIMIT 50
-    """
-
-    params = [
-      page.slug,
-      page.audience,
-      page.tenant_id,
-      page.last_curated,
-      page.workspace_id
-    ]
-
-    case RawStore.raw_query(sql, params) do
-      {:ok, rows} ->
-        Enum.map(rows, fn [chunk_id, text, node, _at] -> citation(chunk_id, text, node) end)
-
-      _ ->
-        []
-    end
-  end
-
-  # ── Scheduling helpers ───────────────────────────────────────────────────────
-
-  # Use the shortest configured interval across all active workspaces, so the
-  # scheduler honours any workspace that wants more frequent scans.
-  defp next_interval_ms do
-    case Workspace.list(status: :active) do
-      {:ok, workspaces} ->
-        min_minutes =
-          workspaces
-          |> Enum.map(fn ws ->
-            ws.id
-            |> curation_config()
-            |> Map.get(:interval_minutes, @default_interval_minutes)
-          end)
-          |> Enum.min(fn -> @default_interval_minutes end)
-
-        min_minutes * 60 * 1_000
-
-      _ ->
-        @default_interval_minutes * 60 * 1_000
-    end
+    page |> Freshness.new_material(@material_limit) |> citations()
   end
 
   defp curation_config(workspace_id) do
@@ -447,37 +384,5 @@ defmodule OptimalEngine.Wiki.Scheduler do
   defp cancel_timer(%__MODULE__{timer_ref: ref} = state) do
     Process.cancel_timer(ref)
     %{state | timer_ref: nil}
-  end
-
-  # ── Row conversion ───────────────────────────────────────────────────────────
-
-  defp row_to_page([
-         tenant_id,
-         workspace_id,
-         slug,
-         audience,
-         version,
-         fm_json,
-         body,
-         last_curated,
-         curated_by
-       ]) do
-    frontmatter =
-      case Jason.decode(fm_json || "{}") do
-        {:ok, m} -> m
-        _ -> %{}
-      end
-
-    %Page{
-      tenant_id: tenant_id,
-      workspace_id: workspace_id,
-      slug: slug,
-      audience: audience,
-      version: version,
-      frontmatter: frontmatter,
-      body: body,
-      last_curated: last_curated,
-      curated_by: curated_by
-    }
   end
 end

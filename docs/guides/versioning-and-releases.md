@@ -21,7 +21,7 @@ retrieval and projection component versions
 Read it from `GET /api/version`.
 The lightweight `GET /api/health` and `GET /api/status` responses include the same identity.
 
-The current tracked contract is application `0.6.0`, API `v1`, contract schema `1`, expected migration `96`.
+The current tracked contract is application `0.6.0`, API `v1`, contract schema `1`, expected migration `97`.
 [engine-contract.json](../../engine-contract.json) supplies repository, schema, and capability metadata to [Version.info/0](../../lib/optimal_engine/version.ex) at compilation.
 [test/version_test.exs](../../test/version_test.exs) checks that runtime identity matches the contract.
 The runner applies every migration whose version is not yet recorded, but `expected_migration` and the replication gate compare the highest number, so two Engines that both report the same number must have applied the same set.
@@ -99,6 +99,12 @@ Some migrations need one operator step after the upgraded Engine has booted.
 | 87, sync history | No step. The first boot creates `sync_runs` and adds the nullable `label` columns to `sync_peers` and `sync_identity`; existing peers are named by their URL host (`MIOSA cloud` for a relay) until a label is given. |
 | 95, governed library | New library tables stay local and require explicit enrollment and scoped keys without automatic import. |
 | 96, local section embeddings | Optional model-specific vectors are rebuilt from approved, local section text and stay off the sync stream. |
+| 97, workspace wiki keys | Back up the SQLite store before the upgrade and upgrade connected peers together. |
+
+Migration 97 includes the workspace in a wiki version's identity.
+The SQLite transaction preserves the old page versions and restores legacy citation ownership where the page and its chunk agree.
+Peers on opposite sides of this key change pause replication until both have upgraded.
+To revert, restore the backup with the previous binary.
 
 ### Graph edges upgrade
 

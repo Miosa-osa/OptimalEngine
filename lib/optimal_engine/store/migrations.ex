@@ -160,12 +160,70 @@ defmodule OptimalEngine.Store.Migrations do
       migration_sync_holds(),
       migration_ledger_redaction(),
       OptimalEngine.Library.Schema.migration(),
-      OptimalEngine.Library.Schema.semantic_migration()
+      OptimalEngine.Library.Schema.semantic_migration(),
+      migration_workspace_wiki()
     ]
 
     # A failing-migration test release appends one migration that fails on
     # purpose (OptimalEngine.Store.FailingMigration); every other build adds none.
     migrations ++ OptimalEngine.Store.FailingMigration.migrations(migrations)
+  end
+
+  # A slug like "workspace-tree" is local to a workspace. The composite key is
+  # also the replication identity, so peers need to upgrade together.
+  @workspace_wiki_version 97
+  defp migration_workspace_wiki do
+    {@workspace_wiki_version, "scope wiki versions and their citations to a workspace",
+     [
+       {"wiki_pages_scoped",
+        """
+        CREATE TABLE wiki_pages_scoped (
+          tenant_id TEXT NOT NULL,
+          slug TEXT NOT NULL,
+          audience TEXT NOT NULL DEFAULT 'default',
+          version INTEGER NOT NULL DEFAULT 1,
+          frontmatter TEXT NOT NULL DEFAULT '{}',
+          body TEXT NOT NULL,
+          last_curated TEXT NOT NULL DEFAULT (datetime('now')),
+          curated_by TEXT,
+          workspace_id TEXT NOT NULL DEFAULT 'default',
+          PRIMARY KEY (tenant_id, workspace_id, slug, audience, version)
+        )
+        """},
+       {"copy_wiki_pages",
+        """
+        INSERT INTO wiki_pages_scoped (tenant_id, workspace_id, slug, audience, version, frontmatter, body, last_curated, curated_by)
+        SELECT tenant_id, workspace_id, slug, audience, version, frontmatter, body, last_curated, curated_by
+        FROM wiki_pages
+        """},
+       {"drop_unscoped_wiki", "DROP TABLE wiki_pages"},
+       {"rename_scoped_wiki", "ALTER TABLE wiki_pages_scoped RENAME TO wiki_pages"},
+       {"idx_wiki_pages_ws_slug",
+        "CREATE INDEX idx_wiki_pages_ws_slug ON wiki_pages(workspace_id, slug)"},
+       {"idx_wiki_pages_tenant_slug",
+        "CREATE INDEX idx_wiki_pages_tenant_slug ON wiki_pages(tenant_id, slug)"},
+       # The old curator omitted workspace_id. Only move a defaulted link
+       # when its page and chunk agree on the same owning workspace.
+       {"data: restore wiki citation workspaces",
+        """
+        UPDATE citations AS ci SET workspace_id = ch.workspace_id
+        FROM chunks AS ch
+        WHERE ci.chunk_id = ch.id AND ci.tenant_id = ch.tenant_id
+          AND ci.workspace_id = 'default' AND ch.workspace_id <> 'default'
+          AND EXISTS (
+            SELECT 1 FROM wiki_pages w WHERE w.tenant_id = ci.tenant_id
+              AND w.workspace_id = ch.workspace_id AND w.slug = ci.wiki_slug
+              AND w.audience = ci.wiki_audience
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM wiki_pages w WHERE w.tenant_id = ci.tenant_id
+              AND w.workspace_id = 'default' AND w.slug = ci.wiki_slug
+              AND w.audience = ci.wiki_audience
+          )
+        """},
+       {"idx_citations_scope",
+        "CREATE INDEX idx_citations_scope ON citations(tenant_id, workspace_id, wiki_slug, wiki_audience, chunk_id)"}
+     ]}
   end
 
   # The floor a pull judges this Engine's own changes against: its ledger head at

@@ -99,3 +99,11 @@ Indexing, proposal review and enrollment must agree on the 1,024-section boundar
 An oversized document is rejected during intake without consuming its request ID or leaving a proposal that cannot be approved.
 The SQL census checks fixture statements against a real PostgreSQL schema, so the snapshot test uses a unique, temporary row in a shared table and runs on both adapters.
 Run `benchmarks/scripts/library_vocabulary.py` to verify scoped aliases, pinned citations and retractions across all five origin values.
+
+## Scope and version history
+
+Two workspaces can each have a page called `workspace-tree` in the same tenant.
+Migration 97 includes workspace in the page key, so upgrade both ends before resuming sync.
+The upgrade repairs citations whose page and source chunk agree on the workspace and leaves ambiguous links in place.
+Use the migration fixture and the read gate tests when changing page keys, citation paths, history, or re-curation.
+A write with no read grant must never recover prior content by repeating it or promoting it to a page.

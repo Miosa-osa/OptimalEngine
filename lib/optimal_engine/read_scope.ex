@@ -256,17 +256,22 @@ defmodule OptimalEngine.ReadScope do
   """
   @spec readable_page?(t() | nil, map()) :: boolean()
   def readable_page?(scope, page) do
-    {kept, _withheld} =
+    readable_pages(scope, page.workspace_id, [page]) != []
+  end
+
+  @doc "Apply citation labels and access lists to one batch of workspace pages."
+  def readable_pages(scope, workspace, pages) do
+    {kept, _} =
       filter_rows(
         scope,
-        page.workspace_id,
+        workspace,
         "wiki_pages",
-        [page],
+        pages,
         &wiki_row/1,
         &"wiki:#{&1.slug}:#{&1.audience}"
       )
 
-    kept != []
+    kept
   end
 
   @doc "A wiki page as the columns the lineage reads it by."
@@ -541,7 +546,8 @@ defmodule OptimalEngine.ReadScope do
 
   defp address(_workspace_id, "wiki_pages", key, _uris) when is_binary(key) do
     case Jason.decode(key) do
-      {:ok, [_tenant, slug, audience | _version]} -> "wiki:#{slug}:#{audience}"
+      {:ok, [_tenant, _workspace, slug, audience, _version]} -> "wiki:#{slug}:#{audience}"
+      {:ok, [_tenant, slug, audience, _version]} -> "wiki:#{slug}:#{audience}"
       _ -> nil
     end
   end

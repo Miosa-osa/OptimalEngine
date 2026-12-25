@@ -27,7 +27,7 @@ defmodule OptimalEngine.Wiki.SchedulerTest do
 
   # Insert a fake context (signal) and a paragraph-scale chunk, then return
   # {signal_id, chunk_id, node_slug}.
-  defp insert_signal(node_slug, workspace_id, created_at) do
+  defp insert_signal(node_slug, workspace_id, created_at, tenant \\ "default") do
     signal_id = "sig-#{unique()}"
     chunk_id = "chunk-#{unique()}"
     ts = created_at || DateTime.utc_now() |> DateTime.to_iso8601()
@@ -35,17 +35,17 @@ defmodule OptimalEngine.Wiki.SchedulerTest do
     Store.raw_query(
       """
       INSERT OR IGNORE INTO contexts (id, tenant_id, workspace_id, node, uri, content, created_at)
-      VALUES (?1, 'default', ?2, ?3, ?4, 'test content', ?5)
+      VALUES (?1, ?6, ?2, ?3, ?4, 'test content', ?5)
       """,
-      [signal_id, workspace_id, node_slug, "optimal://#{node_slug}/#{signal_id}", ts]
+      [signal_id, workspace_id, node_slug, "optimal://#{node_slug}/#{signal_id}", ts, tenant]
     )
 
     Store.raw_query(
       """
-      INSERT OR IGNORE INTO chunks (id, tenant_id, signal_id, scale, text)
-      VALUES (?1, 'default', ?2, 'paragraph', 'new fact ingested')
+      INSERT OR IGNORE INTO chunks (id, tenant_id, workspace_id, signal_id, scale, text)
+      VALUES (?1, ?3, ?4, ?2, 'paragraph', 'new fact ingested')
       """,
-      [chunk_id, signal_id]
+      [chunk_id, signal_id, tenant, workspace_id]
     )
 
     {signal_id, chunk_id, node_slug}
@@ -195,6 +195,26 @@ defmodule OptimalEngine.Wiki.SchedulerTest do
       assert entry, "expected #{page.slug} to be queued"
       assert [%{chunk_id: ^chunk_id, uri: uri}] = entry.citations
       assert uri == "optimal://#{node}##{chunk_id}"
+      assert {:ok, latest} = WikiStore.latest(page.tenant_id, page.slug)
+      assert OptimalEngine.Wiki.Freshness.cited?(latest)
+    end
+
+    test "a non-default tenant uses only its own material and keeps the source links" do
+      tenant = "org-#{unique()}"
+      {:ok, _} = OptimalEngine.Tenancy.Tenant.create(%{id: tenant, name: tenant})
+      ws = tenant <> ":delivery"
+      {page, node} = old_page(workspace_id: ws, tenant_id: tenant)
+      insert_signal(node, ws, nil)
+      {_, id, _} = insert_signal(node, ws, nil, tenant)
+      assert [%{citations: [%{chunk_id: ^id}]}] = Scheduler.run_scan(ws, sync: true)
+      assert {:ok, %{version: 2} = latest} = WikiStore.latest(tenant, page.slug, "default", ws)
+      assert OptimalEngine.Wiki.Freshness.cited?(latest)
+
+      assert {:ok, [[^tenant, ^ws, ^id]]} =
+               Store.raw_query(
+                 "SELECT tenant_id, workspace_id, chunk_id FROM citations WHERE wiki_slug=?1",
+                 [page.slug]
+               )
     end
 
     test "an uncited stale page with no contexts in its node is not queued but stays listed" do
@@ -220,12 +240,42 @@ defmodule OptimalEngine.Wiki.SchedulerTest do
   end
 
   describe "force_run/1" do
+    defmodule RecordingCurator do
+      def curate(page, citations) do
+        send(Process.whereis(__MODULE__), {:curating, page.slug, page.version, citations})
+        %{ok?: false, page: page, metadata: %{reason: :refused}, warnings: []}
+      end
+    end
+
+    test "a manual request queues only the authorized version, even when fresh" do
+      workspace = "requested-#{unique()}"
+      page = base_page(workspace_id: workspace)
+      other = base_page(workspace_id: workspace)
+      :ok = WikiStore.put(page)
+      :ok = WikiStore.put(other)
+      :ok = WikiStore.put(%{other | version: 2})
+      {_, id, _} = insert_signal("project", workspace, nil)
+      Process.register(self(), RecordingCurator)
+      previous = Application.get_env(:optimal_engine, :wiki_curator)
+      Application.put_env(:optimal_engine, :wiki_curator, RecordingCurator)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:optimal_engine, :wiki_curator, previous),
+          else: Application.delete_env(:optimal_engine, :wiki_curator)
+      end)
+
+      :ok = Scheduler.force_run(other)
+      :ok = Scheduler.force_run(page)
+      slug = page.slug
+      assert_receive {:curating, ^slug, 1, [%{chunk_id: ^id}]}, 2_000
+      refute_receive {:curating, _, _, _}
+    end
+
     test "cast returns :ok and does not crash the GenServer" do
       assert :ok = Scheduler.force_run("default")
 
-      # Give the cast time to be processed; the GenServer must still be alive.
-      Process.sleep(50)
-      assert Process.alive?(Process.whereis(Scheduler))
+      assert is_list(Scheduler.stale_pages("default"))
     end
   end
 
