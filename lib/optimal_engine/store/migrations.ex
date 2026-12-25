@@ -37,6 +37,9 @@ defmodule OptimalEngine.Store.Migrations do
   no-op, so a migration cannot turn foreign keys off for a table rebuild. No
   migration may use `PRAGMA`, `VACUUM`, `ATTACH` or `DETACH`
   (test/store/failing_migration_test.exs checks every statement).
+  The runner for the source package rebuild changes enforcement on its
+  private connection outside the transaction, verifies references before
+  committing and restores the connection setting even after rollback.
 
   ## Contract with `OptimalEngine.Store.SQLite.open_and_migrate/2`
 
@@ -161,7 +164,8 @@ defmodule OptimalEngine.Store.Migrations do
       migration_ledger_redaction(),
       OptimalEngine.Library.Schema.migration(),
       OptimalEngine.Library.Schema.semantic_migration(),
-      migration_workspace_wiki()
+      migration_workspace_wiki(),
+      OptimalEngine.Store.SourcePackageScope.migration()
     ]
 
     # A failing-migration test release appends one migration that fails on
@@ -2114,12 +2118,7 @@ defmodule OptimalEngine.Store.Migrations do
       Logger.info("[Migrations] Applying #{pad(version)} — #{description}")
       started = System.monotonic_time(:millisecond)
 
-      outcome =
-        in_transaction(db, version, fn ->
-          Enum.each(statements, fn {label, sql} -> execute_step(db, version, label, sql) end)
-          after_apply(db, version)
-          record_migration!(db, version, description)
-        end)
+      outcome = apply_version(db, version, description, statements)
 
       elapsed = System.monotonic_time(:millisecond) - started
 
@@ -2133,6 +2132,20 @@ defmodule OptimalEngine.Store.Migrations do
     end)
 
     :ok
+  end
+
+  defp apply_version(db, 98, description, statements) do
+    OptimalEngine.Store.SourcePackageScope.rebuild(db, statements, fn ->
+      record_migration!(db, 98, description)
+    end)
+  end
+
+  defp apply_version(db, version, description, statements) do
+    in_transaction(db, version, fn ->
+      Enum.each(statements, fn {label, sql} -> execute_step(db, version, label, sql) end)
+      after_apply(db, version)
+      record_migration!(db, version, description)
+    end)
   end
 
   # A data step (a statement whose label starts with `data:`) logs how many rows

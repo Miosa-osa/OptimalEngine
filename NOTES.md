@@ -107,3 +107,10 @@ Migration 97 includes workspace in the page key, so upgrade both ends before res
 The upgrade repairs citations whose page and source chunk agree on the workspace and leaves ambiguous links in place.
 Use the migration fixture and the read gate tests when changing page keys, citation paths, history, or re-curation.
 A write with no read grant must never recover prior content by repeating it or promoting it to a page.
+
+## Imported source identity
+
+Importing identical content in two tenants with the same workspace name used to leave the second tenant without its own source package.
+Migration 98 adds tenant to the uniqueness rule and preserves existing source row IDs, dependent records, indexes and triggers.
+Re-import affected sources with the original files to recover missing evidence.
+The regression fixture checks this path with a second Notion import and verifies the source links in each tenant.

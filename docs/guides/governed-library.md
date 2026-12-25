@@ -10,7 +10,7 @@ The sender keeps the evidence, rejected drafts and original.
 1. In Desktop, distinguish the active workspace from the inventory on this computer.
    Check the loopback port of the local process that owns the files.
    A shell inside WSL, a bundled desktop process and a managed Engine can point at three separate stores.
-2. Check `GET /api/version` for the exact build, API v1, migration 97 or later and the `governed_library_v1` capability.
+2. Check `GET /api/version` for the exact build, API v1, migration 98 or later and the `governed_library_v1` capability.
    An older desktop bundle needs an upgrade even if a different server already has the feature.
 3. Check `GET /api/auth/whoami` with the intended personal key.
    A 401 means the local process needs a valid credential.
