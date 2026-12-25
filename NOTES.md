@@ -166,3 +166,11 @@ The ten-minute search and citation budget still starts at the import request.
 The SQLite planner test uses EXPLAIN QUERY PLAN, a diagnostic that PostgreSQL rejects.
 The SQL census generator recorded the three new diagnostic statements for the workspace and tenant windows.
 A native PostgreSQL planner test now checks both predicates on the two indexed reads against data with competing tenants and workspaces.
+
+## API key usage during concurrent reads
+
+The key store records last use to the second.
+A burst of 600 authenticated reads used to update the same row 600 times.
+The verified row now avoids redundant tasks and a conditional write handles concurrent requests at the second boundary.
+A temporary PostgreSQL counter measured two updates during the repeat run.
+Each request still verifies the key and its revocation state.

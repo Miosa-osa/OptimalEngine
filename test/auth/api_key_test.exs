@@ -178,12 +178,30 @@ defmodule OptimalEngine.Auth.ApiKeyTest do
   end
 
   describe "record_usage/1" do
-    test "is a no-op that does not crash" do
-      assert {:ok, %{id: id}} = ApiKey.mint(%{tenant_id: @tenant_id, name: "usage tracking"})
-      # Fire and forget — just assert it doesn't crash
-      assert :ok = ApiKey.record_usage(id)
-      # Give the Task a moment to settle (it's async)
-      Process.sleep(50)
+    test "records a verified use and keeps revocation effective on subsequent reads" do
+      assert {:ok, %{id: id, key: token}} =
+               ApiKey.mint(%{tenant_id: @tenant_id, name: "usage tracking"})
+
+      assert {:ok, %{last_used_at: nil} = key} = ApiKey.verify(token)
+      assert :ok = ApiKey.record_usage(key)
+
+      used =
+        Enum.find_value(1..100, fn _ ->
+          assert {:ok, current} = ApiKey.verify(token)
+
+          if current.last_used_at do
+            current
+          else
+            Process.sleep(10)
+            nil
+          end
+        end)
+
+      assert %{id: ^id, last_used_at: stamp} = used
+      assert {:ok, _} = NaiveDateTime.from_iso8601(stamp)
+      assert :ok = ApiKey.record_usage(used)
+      assert :ok = ApiKey.revoke(id)
+      assert {:error, :revoked} = ApiKey.verify(token)
     end
   end
 end

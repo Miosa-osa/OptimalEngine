@@ -329,14 +329,24 @@ defmodule OptimalEngine.Auth.ApiKey do
   end
 
   @doc """
-  Update `last_used_at` asynchronously. Fire-and-forget — never blocks the caller.
-  Errors are logged at debug level and swallowed.
+  Record usage asynchronously at the stored timestamp's one-second precision.
+  The verified row avoids starting a task for a timestamp already recorded.
+  The database also guards against concurrent requests and delayed writes.
   """
-  @spec record_usage(String.t()) :: :ok
+  @spec record_usage(t() | String.t()) :: :ok
+  def record_usage(%__MODULE__{id: id, last_used_at: last}) do
+    now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second) |> NaiveDateTime.to_string()
+    if last == now, do: :ok, else: record_usage(id)
+  end
+
   def record_usage(id) when is_binary(id) do
     Task.start(fn ->
       case Store.raw_query(
-             "UPDATE api_keys SET last_used_at = datetime('now') WHERE id = ?1",
+             """
+             UPDATE api_keys SET last_used_at = datetime('now')
+             WHERE id = ?1 AND revoked_at IS NULL
+               AND (last_used_at IS NULL OR last_used_at < datetime('now'))
+             """,
              [id]
            ) do
         {:ok, _} ->
