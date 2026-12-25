@@ -58,6 +58,11 @@ defmodule OptimalEngine.Store.DialectTest do
                Dialect.to_postgres("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
     end
 
+    test "generated keys follow the conflict clause and literal text stays intact" do
+      assert {:ok, "INSERT INTO t (a) VALUES ('RETURNING') ON CONFLICT DO NOTHING RETURNING seq"} =
+               Dialect.to_postgres("INSERT OR IGNORE INTO t (a) VALUES ('RETURNING') RETURNING seq")
+    end
+
     test "INSERT OR IGNORE becomes ON CONFLICT DO NOTHING" do
       assert {:ok, "INSERT INTO t (a, b) VALUES ($1, $2) ON CONFLICT DO NOTHING"} =
                Dialect.to_postgres("INSERT OR IGNORE INTO t (a, b) VALUES (?1, ?2)")

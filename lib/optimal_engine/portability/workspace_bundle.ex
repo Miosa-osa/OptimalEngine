@@ -263,8 +263,8 @@ defmodule OptimalEngine.Portability.WorkspaceBundle do
 
   `:written_log` is a file the import appends a line to with each batch,
   inside the batch's transaction (a batch that does not commit takes its line
-  back out), naming the rows that batch inserted (by primary key, or by the
-  range the table's key took). `discard_written/4` takes those rows out again and no
+  back out), naming the rows that batch inserted by their actual keys.
+  `discard_written/4` takes those rows out again and no
   others, so a failed or cancelled import can be undone without touching what
   another writer put in the workspace meanwhile. A caller that passes it (a
   bundle job) keeps the log and undoes the import itself when it does not
@@ -841,7 +841,7 @@ defmodule OptimalEngine.Portability.WorkspaceBundle do
         case cols do
           [col] ->
             marks = Enum.map_join(1..length(keys), ", ", &"?#{offset + &1}")
-            {"#{quote_name(col)} IN (#{marks})", Enum.map(keys, &decode_value(hd(&1)))}
+            {"#{key_column(col)} IN (#{marks})", Enum.map(keys, &decode_value(hd(&1)))}
 
           _ ->
             width = length(cols)
@@ -2233,25 +2233,21 @@ defmodule OptimalEngine.Portability.WorkspaceBundle do
     end
   end
 
-  # A batch is one transaction, and the Store runs it alone, so what it
-  # inserted is told by the keys of its rows, or by how far a table's key
-  # moved. The batch's line is appended to the written log inside the
-  # transaction, before it commits: an importing process killed while it
-  # waits on the Store (a request Cowboy stops) still leaves a log that names
-  # every committed row. A batch that does not commit (a line the log cannot
-  # take, a failed statement, a COMMIT refused by a foreign key) takes its
-  # line back out, so the log never names rows that were rolled back: a key
-  # or an AUTOINCREMENT range they held may be another writer's later.
-  # An exit (the Store did not answer in time) leaves the line: the batch may
-  # still commit. Returns the number written.
+  # Append the exact keys while the batch transaction owns them. A SELECT
+  # MAX before and after each batch would read unrelated writers' keys and
+  # can keep PostgreSQL retrying the same serialization conflict. Sequences
+  # also leave gaps on abort, so an interval is not proof of ownership.
+  # A caller that exits while waiting leaves the log for crash recovery.
   defp write_batch(name, batch, verb, tracker, log) do
     size = log_size(log)
 
     try do
       result =
         Store.transaction(fn txn ->
+          # A rejected COMMIT can rerun this callback. Drop only the earlier
+          # attempt's uncommitted line, even if the retry now inserts no rows.
+          :ok = if log_size(log) == size, do: :ok, else: rewind_log(log, size)
           {:ok, _} = Store.txn_execute(txn, "PRAGMA defer_foreign_keys = ON", [])
-          before = high_water(txn, name, tracker)
 
           {written, keys} =
             Enum.reduce(batch, {0, []}, fn row, {count, keys} ->
@@ -2260,17 +2256,25 @@ defmodule OptimalEngine.Portability.WorkspaceBundle do
               placeholders =
                 names |> Enum.with_index(1) |> Enum.map_join(", ", fn {_, i} -> "?#{i}" end)
 
-              {:ok, changed} =
-                Store.txn_execute(
-                  txn,
-                  "#{verb} INTO #{quote_name(name)} (#{Enum.map_join(names, ", ", &quote_name/1)}) VALUES (#{placeholders})",
-                  Enum.map(names, &decode_value(row[&1]))
-                )
+              sql =
+                "#{verb} INTO #{quote_name(name)} (#{Enum.map_join(names, ", ", &quote_name/1)}) VALUES (#{placeholders})"
 
-              {count + changed, if(changed > 0, do: key_of(tracker, row, keys), else: keys)}
+              params = Enum.map(names, &decode_value(row[&1]))
+
+              case tracker do
+                {:generated, column} ->
+                  {:ok, returned} =
+                    Store.txn_query(txn, sql <> " RETURNING " <> key_column(column), params)
+
+                  {count + length(returned), returned ++ keys}
+
+                _ ->
+                  {:ok, changed} = Store.txn_execute(txn, sql, params)
+                  {count + changed, if(changed > 0, do: key_of(tracker, row, keys), else: keys)}
+              end
             end)
 
-          with :ok <- log_batch(log, name, entry(txn, name, tracker, before, Enum.reverse(keys))),
+          with :ok <- log_batch(log, name, entry(tracker, Enum.reverse(keys))),
                do: {:ok, written}
         end)
 
@@ -2283,55 +2287,29 @@ defmodule OptimalEngine.Portability.WorkspaceBundle do
     end
   end
 
-  # A table with a single INTEGER key lets the target assign it, and a table
-  # with no key has only its rowid: both are told by how far the key moved.
-  # Otherwise the rows are told by their keys. The principals and operation
-  # definitions a bundle brings are shared by the tenant, not the workspace's.
+  # Shared tenant definitions survive a workspace rollback.
   defp tracker(name, _columns) when name in @keep_existing, do: nil
 
   defp tracker(_name, columns) do
     case autoincrement_key(columns) do
       [column] ->
-        {:range, column}
+        {:generated, column}
 
       [] ->
         case columns |> Enum.filter(&(elem(&1, 2) > 0)) |> Enum.sort_by(&elem(&1, 2)) do
-          [] -> {:range, "rowid"}
+          [] -> {:generated, "rowid"}
           keyed -> {:keys, Enum.map(keyed, &elem(&1, 0))}
         end
     end
   end
 
-  defp high_water(_txn, _name, {:keys, _}), do: nil
-  defp high_water(_txn, _name, nil), do: nil
-
-  defp high_water(txn, name, {:range, column}) do
-    {:ok, [[mark]]} =
-      Store.txn_query(
-        txn,
-        "SELECT COALESCE(MAX(#{key_column(column)}), 0) FROM #{quote_name(name)}",
-        []
-      )
-
-    mark
-  end
-
   defp key_of({:keys, columns}, row, keys), do: [Enum.map(columns, &Map.get(row, &1)) | keys]
-  defp key_of(_tracker, _row, keys), do: keys
+  defp key_of(nil, _row, keys), do: keys
 
-  defp entry(_txn, _name, nil, _before, _keys), do: nil
-  defp entry(_txn, _name, {:keys, _}, _before, []), do: nil
-
-  defp entry(_txn, _name, {:keys, columns}, _before, keys),
-    do: %{"columns" => columns, "keys" => keys}
-
-  defp entry(txn, name, {:range, column} = tracker, before, _keys) do
-    after_mark = high_water(txn, name, tracker)
-
-    if after_mark > before,
-      do: %{"column" => column, "range" => [before + 1, after_mark]},
-      else: nil
-  end
+  defp entry(nil, _keys), do: nil
+  defp entry(_tracker, []), do: nil
+  defp entry({:generated, column}, keys), do: entry({:keys, [column]}, keys)
+  defp entry({:keys, columns}, keys), do: %{"columns" => columns, "keys" => keys}
 
   # The written log: one line per batch, appended inside the batch's
   # transaction and taken back out when the batch does not commit

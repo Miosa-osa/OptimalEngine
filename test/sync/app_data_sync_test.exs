@@ -475,6 +475,38 @@ defmodule OptimalEngine.Sync.AppDataSyncTest do
         AppData.update(seeded, "tasks", "t-1", %{"data" => %{"priority" => 1}, "version" => 2})
     end
 
+    test "bundle rollback records exactly the sequence keys assigned by the destination", ctx do
+      {:ok, _} = AppData.create_collection(scope(ctx, ctx.a), projects())
+      {:ok, _} = AppData.create(scope(ctx, ctx.a), "projects", %{"data" => %{"name" => "Launch"}})
+      path = Path.join(System.tmp_dir!(), "appdata-keys-#{ctx.n}.tar.gz")
+      log = path <> ".written"
+
+      on_exit(fn ->
+        File.rm(path)
+        File.rm(log)
+      end)
+
+      {:ok, _} = WorkspaceBundle.export(ctx.tenant, ctx.a, path)
+      target = "#{ctx.tenant}:logged"
+
+      assert {:ok, _} =
+               WorkspaceBundle.import(path, ctx.tenant, workspace_id: target, written_log: log)
+
+      keys =
+        log
+        |> File.stream!()
+        |> Enum.map(&Jason.decode!/1)
+        |> Enum.filter(&(&1["table"] == "data_changes"))
+
+      assert [%{"columns" => ["seq"], "keys" => [_ | _] = assigned}] = keys
+
+      assert {:ok, ^assigned} =
+               Store.raw_query(
+                 "SELECT seq FROM data_changes WHERE tenant_id = ?1 AND workspace_id = ?2 ORDER BY seq",
+                 [ctx.tenant, target]
+               )
+    end
+
     test "the table a bundle names for a collection is never used: the import makes its own",
          ctx do
       {:ok, _} = AppData.create_collection(scope(ctx, ctx.a), projects())
