@@ -152,3 +152,11 @@ Legacy local subscriptions have no key owner, so keyed streams cannot attach to 
 A second restore in the same second used to overwrite the first rollback file.
 Each restore now uses a distinct suffix for the archive and its matching SQLite sidecars.
 The offsite test checks the previous copy as well as the replacement after a second download.
+
+## Disposable verification stores
+
+Running the 100 MB import in the suite database made later backup duration depend on test order.
+The scale test and standalone store proof now use the same per-run directory and a separate schema when PostgreSQL is selected.
+Both wait for the child and remove their temporary data, including when a command exits with a failure.
+PostgreSQL cleanup starts its own driver when launched from a cold CLI.
+The ten-minute search and citation budget still starts at the import request.
