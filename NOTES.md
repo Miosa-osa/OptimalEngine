@@ -174,3 +174,10 @@ A burst of 600 authenticated reads used to update the same row 600 times.
 The verified row now avoids redundant tasks and a conditional write handles concurrent requests at the second boundary.
 A temporary PostgreSQL counter measured two updates during the repeat run.
 Each request still verifies the key and its revocation state.
+
+## Outage simulation
+
+A connecting socket could answer a PING after the test server went down.
+The acceptor checked availability and registered its handler in separate calls, leaving a window in which the outage missed the handler.
+Recording the handler and checking the mode now happen in the same call.
+The socket regression sends its request only after the simulated outage begins.

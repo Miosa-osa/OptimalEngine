@@ -23,6 +23,31 @@ defmodule OptimalEngine.Storage.ValkeyAdapterTest do
     :ok
   end
 
+  test "a socket connecting during an outage cannot answer a later PING" do
+    {:ok, stub} = ValkeyStub.start()
+    on_exit(fn -> ValkeyStub.stop(stub) end)
+
+    for i <- 1..48 do
+      ValkeyStub.set_mode(stub, :normal)
+      {:ok, socket} = :gen_tcp.connect({127, 0, 0, 1}, stub.port, [:binary, active: false], 1000)
+
+      try do
+        # Interleave the acceptor with the outage at several points, without sleeps.
+        for _ <- 1..rem(i, 6)//1, do: ValkeyStub.commands(stub)
+        ValkeyStub.set_mode(stub, :down)
+
+        result =
+          with :ok <- :gen_tcp.send(socket, "*1\r\n$4\r\nPING\r\n"),
+               do: :gen_tcp.recv(socket, 0, 1000)
+
+        assert {:error, reason} = result
+        assert reason in [:closed, :econnreset, :enotconn, :epipe]
+      after
+        :gen_tcp.close(socket)
+      end
+    end
+  end
+
   defp point_at(stub, extra \\ "") do
     System.put_env(Valkey.env_name(), "redis://#{extra}127.0.0.1:#{stub.port}")
   end
