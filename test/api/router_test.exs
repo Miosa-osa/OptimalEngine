@@ -257,6 +257,20 @@ defmodule OptimalEngine.API.RouterTest do
     end
   end
 
+  defp await_backup(url, delay \\ 50) do
+    result = request(:get, url)
+    assert result.status == 200
+
+    case Jason.decode!(result.resp_body) do
+      %{"status" => "running"} ->
+        Process.sleep(delay)
+        await_backup(url, min(1000, delay * 2))
+
+      terminal ->
+        terminal
+    end
+  end
+
   describe "POST /api/backup" do
     setup do
       original = Application.get_env(:optimal_engine, :backup_dir)
@@ -274,6 +288,9 @@ defmodule OptimalEngine.API.RouterTest do
       %{dir: dir}
     end
 
+    # The shared store can contain the full import benchmark. Wait for the
+    # terminal job response before cleanup removes its output directory.
+    @tag timeout: 180_000
     test "an asynchronous backup survives a disconnected requester and is cataloged", %{dir: dir} do
       response =
         Task.async(fn ->
@@ -285,20 +302,7 @@ defmodule OptimalEngine.API.RouterTest do
       [url] = get_resp_header(response, "location")
       assert url =~ "/api/backup/jobs/"
 
-      job =
-        Enum.reduce_while(1..150, nil, fn _, _ ->
-          result = request(:get, url)
-          assert result.status == 200
-          data = Jason.decode!(result.resp_body)
-
-          if data["status"] == "running" do
-            Process.sleep(100)
-            {:cont, nil}
-          else
-            {:halt, data}
-          end
-        end)
-
+      job = await_backup(url)
       assert job["status"] == "completed"
       assert job["result"]["integrity_status"] == "verified"
       assert job["result"]["path"] == Path.join(dir, "async.db")

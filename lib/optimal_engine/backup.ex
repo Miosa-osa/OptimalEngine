@@ -84,10 +84,10 @@ defmodule OptimalEngine.Backup do
          :ok <- ensure_no_existing(target_path),
          started <- System.monotonic_time(:millisecond),
          :ok <- snapshot_into(target_path),
-         size <- File.stat!(target_path).size,
-         rows <- count_backup_rows(target_path),
-         checksum <- checksum_sha256(target_path),
+         {:ok, checksum} <- checksum_sha256(target_path),
+         {:ok, rows} <- count_backup_rows(target_path),
          {:ok, integrity} <- verify(target_path),
+         {:ok, %{size: size}} <- File.stat(target_path),
          integrity_status <- if(integrity == :ok, do: "verified", else: "failed"),
          id <- backup_id(),
          :ok <-
@@ -609,19 +609,8 @@ defmodule OptimalEngine.Backup do
 
   defp sqlite_catalog_row(catalog_path, sql, backup_id) do
     with true <- is_binary(catalog_path) and File.regular?(catalog_path),
-         {:ok, db} <- Exqlite.Sqlite3.open(catalog_path, mode: :readonly) do
-      try do
-        with {:ok, stmt} <- Exqlite.Sqlite3.prepare(db, sql),
-             :ok <- Exqlite.Sqlite3.bind(stmt, [backup_id]) do
-          rows = drain(db, stmt, [])
-          Exqlite.Sqlite3.release(db, stmt)
-          row_from(rows, backup_id)
-        else
-          _ -> {:error, :backup_catalog_unavailable}
-        end
-      after
-        Exqlite.Sqlite3.close(db)
-      end
+         {:ok, rows} <- read_snapshot(catalog_path, &query(&1, sql, [backup_id])) do
+      row_from(rows, backup_id)
     else
       _ -> {:error, :backup_catalog_unavailable}
     end
@@ -787,20 +776,16 @@ defmodule OptimalEngine.Backup do
   end
 
   @doc """
-  Quick integrity check on a backup file — opens it as a read-only
-  SQLite, runs `PRAGMA integrity_check`, and closes. Returns
-  `{:ok, :ok}` for clean DBs or `{:ok, issues}` for anything else.
+  Checks the snapshot using a read-only connection.
+  A missing, empty or unreadable file returns an error.
+  For a readable database the result is `{:ok, :ok}` or `{:ok, issues}`.
   """
   @spec verify(String.t()) :: {:ok, term()} | {:error, term()}
   def verify(path) when is_binary(path) do
-    with {:ok, db} <- Exqlite.Sqlite3.open(path, mode: :readonly),
-         {:ok, stmt} <- Exqlite.Sqlite3.prepare(db, "PRAGMA integrity_check"),
-         :ok <- :ok,
-         rows <- drain(db, stmt, []),
-         _ <- Exqlite.Sqlite3.release(db, stmt),
-         :ok <- Exqlite.Sqlite3.close(db) do
+    with {:ok, rows} <- read_snapshot(path, &query(&1, "PRAGMA integrity_check", [])) do
       case rows do
         [["ok"]] -> {:ok, :ok}
+        [] -> {:error, :incomplete_integrity_check}
         issues -> {:ok, issues}
       end
     end
@@ -872,7 +857,9 @@ defmodule OptimalEngine.Backup do
       |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
       |> :crypto.hash_final()
 
-    Base.encode16(digest, case: :lower)
+    {:ok, Base.encode16(digest, case: :lower)}
+  rescue
+    error in File.Error -> {:error, error.reason}
   end
 
   @sidecars ["-wal", "-shm"]
@@ -1016,23 +1003,9 @@ defmodule OptimalEngine.Backup do
     """
 
     with true <- is_binary(catalog_path) and File.regular?(catalog_path),
-         {:ok, db} <- Exqlite.Sqlite3.open(catalog_path, mode: :readonly) do
-      try do
-        with {:ok, stmt} <- Exqlite.Sqlite3.prepare(db, sql),
-             :ok <- Exqlite.Sqlite3.bind(stmt, [Path.expand(source_path)]) do
-          rows = drain(db, stmt, [])
-          Exqlite.Sqlite3.release(db, stmt)
-
-          case rows do
-            [[checksum]] when is_binary(checksum) -> {:ok, checksum}
-            _ -> {:error, :backup_not_cataloged}
-          end
-        else
-          _ -> {:error, :backup_not_cataloged}
-        end
-      after
-        Exqlite.Sqlite3.close(db)
-      end
+         {:ok, [[checksum]]} when is_binary(checksum) <-
+           read_snapshot(catalog_path, &query(&1, sql, [Path.expand(source_path)])) do
+      {:ok, checksum}
     else
       _ -> {:error, :backup_not_cataloged}
     end
@@ -1040,8 +1013,9 @@ defmodule OptimalEngine.Backup do
 
   defp match_checksum(path, expected) do
     case checksum_sha256(path) do
-      ^expected -> :ok
-      actual -> {:error, {:checksum_mismatch, expected, actual}}
+      {:ok, ^expected} -> :ok
+      {:ok, actual} -> {:error, {:checksum_mismatch, expected, actual}}
+      {:error, _} = error -> error
     end
   end
 
@@ -1107,40 +1081,40 @@ defmodule OptimalEngine.Backup do
   # rough "how much data is in this backup" number without opening
   # every table.
   defp count_backup_rows(path) do
-    try do
-      {:ok, db} = Exqlite.Sqlite3.open(path, mode: :readonly)
-
+    read_snapshot(path, fn db ->
       total =
-        ~w(contexts signals wiki_pages connectors chunks citations)
-        |> Enum.reduce(0, fn table, acc ->
-          case exec(db, "SELECT COUNT(*) FROM #{table}") do
-            [[n]] when is_integer(n) -> acc + n
+        Enum.reduce(~w(contexts signals wiki_pages connectors chunks citations), 0, fn table, acc ->
+          case query(db, "SELECT COUNT(*) FROM #{table}", []) do
+            {:ok, [[n]]} when is_integer(n) -> acc + n
             _ -> acc
           end
         end)
 
-      Exqlite.Sqlite3.close(db)
-      total
-    rescue
-      _ -> 0
+      {:ok, total}
+    end)
+  end
+
+  # SQLite considers a zero-byte file a valid empty database. It cannot
+  # be a snapshot of an initialized Engine and must never pass a restore.
+  defp read_snapshot(path, fun) do
+    with {:ok, %{size: size}} <- File.stat(path),
+         true <- size > 0 || {:error, :empty_snapshot},
+         {:ok, db} <- Exqlite.Sqlite3.open(path, mode: :readonly) do
+      try do
+        fun.(db)
+      after
+        Exqlite.Sqlite3.close(db)
+      end
     end
   end
 
-  defp exec(db, sql) do
-    with {:ok, stmt} <- Exqlite.Sqlite3.prepare(db, sql),
-         rows <- drain(db, stmt, []) do
-      Exqlite.Sqlite3.release(db, stmt)
-      rows
-    else
-      _ -> []
-    end
-  end
-
-  defp drain(db, stmt, acc) do
-    case Exqlite.Sqlite3.step(db, stmt) do
-      {:row, row} -> drain(db, stmt, [row | acc])
-      :done -> Enum.reverse(acc)
-      _ -> Enum.reverse(acc)
+  defp query(db, sql, args) do
+    with {:ok, stmt} <- Exqlite.Sqlite3.prepare(db, sql) do
+      try do
+        with :ok <- Exqlite.Sqlite3.bind(stmt, args), do: Exqlite.Sqlite3.fetch_all(db, stmt)
+      after
+        Exqlite.Sqlite3.release(db, stmt)
+      end
     end
   end
 end

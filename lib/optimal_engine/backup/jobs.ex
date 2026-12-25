@@ -66,6 +66,9 @@ defmodule OptimalEngine.Backup.Jobs do
         {:error, {:target_exists, _}} ->
           %{status: "failed", error: "target_exists"}
 
+        {:error, reason} when reason in [:empty_snapshot, :enoent] ->
+          %{status: "failed", error: "snapshot_unavailable"}
+
         {:error, _} ->
           %{status: "failed", error: "backup_failed"}
       end

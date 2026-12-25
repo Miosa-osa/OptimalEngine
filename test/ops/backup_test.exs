@@ -39,6 +39,16 @@ defmodule OptimalEngine.BackupTest do
     assert {:error, {:parent_missing, _}} = Backup.create(target)
   end
 
+  test "verification never certifies an empty, missing or unreadable snapshot", %{tmp_dir: tmp} do
+    target = Path.join(tmp, "missing.db")
+    assert {:error, _} = Backup.verify(target)
+    refute File.exists?(target)
+    File.write!(target, "")
+    assert {:error, :empty_snapshot} = Backup.verify(target)
+    File.write!(target, "not a database")
+    assert {:error, _} = Backup.verify(target)
+  end
+
   test "verify/1 returns :ok on a clean backup", %{tmp_dir: tmp} do
     target = Path.join(tmp, "verify.db")
     {:ok, _} = Backup.create(target)

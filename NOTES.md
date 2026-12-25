@@ -121,3 +121,10 @@ A project grant can exist before its first capture, so project selection starts 
 The picker, CLI and MCP client all call the same read-only endpoint.
 The workspace, visibility and key must still be checked when opening a project because permission can change after discovery.
 A project bound to an archived node must disappear from discovery for that library.
+
+## Snapshot verification
+
+SQLite can return a clean integrity check for a zero-byte file.
+An initialized Engine backup must contain data, and a failed step cannot certify a partially read result.
+The optional large import fixture can leave a database over a gigabyte in size for later tests.
+The asynchronous backup test must observe the terminal job response before deleting its directory.
