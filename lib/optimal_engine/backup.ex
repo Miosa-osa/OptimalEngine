@@ -661,7 +661,7 @@ defmodule OptimalEngine.Backup do
       would not cover
 
   The current target and its `-wal`/`-shm` sidecars are archived to
-  `<target>.pre-restore-<epoch>` so the operator has a rollback. Stale
+  `<target>.pre-restore-<epoch>-<id>` so retries keep separate rollback copies. Stale
   sidecars are then removed, because SQLite would otherwise replay the old
   WAL over the restored file. The restored file is written to a temporary
   path and renamed into place, then checked against the expected checksum.
@@ -1029,7 +1029,7 @@ defmodule OptimalEngine.Backup do
 
   defp archive_current(db_path) do
     if File.exists?(db_path) do
-      dest = "#{db_path}.pre-restore-#{System.os_time(:second)}"
+      dest = "#{db_path}.pre-restore-#{System.os_time(:second)}-#{UUID.uuid4()}"
 
       with :ok <- File.cp(db_path, dest),
            :ok <- copy_sidecars(db_path, dest) do

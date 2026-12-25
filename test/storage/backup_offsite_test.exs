@@ -136,6 +136,9 @@ defmodule OptimalEngine.Storage.BackupOffsiteTest do
     assert S3Stub.object_keys(stub.agent) == []
   end
 
+  # The optional scale import can leave a gigabyte of rows in the store.
+  # This drill ships it, restores it twice and checks the rollback copy.
+  @tag timeout: 180_000
   test "an offsite restore into a fresh data directory reproduces the backup", %{
     stub: stub,
     backing: backing,
@@ -171,6 +174,7 @@ defmodule OptimalEngine.Storage.BackupOffsiteTest do
 
     assert {:ok, again} = Backup.restore_offsite(info.id, data_dir: data_dir)
     assert row_counts(again.target) == before
+    assert row_counts(again.archived) == before
   end
 
   test "a restore refuses a target it was not given", %{backing: backing} do

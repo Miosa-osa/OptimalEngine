@@ -146,3 +146,9 @@ When rotating a key, recreate its subscriptions with the new key.
 Delivery checks the active key, workspace, reader grants and source citations before sending a real event.
 The test endpoint exercises delivery with a synthetic slug only.
 Legacy local subscriptions have no key owner, so keyed streams cannot attach to them.
+
+## Restore retries
+
+A second restore in the same second used to overwrite the first rollback file.
+Each restore now uses a distinct suffix for the archive and its matching SQLite sidecars.
+The offsite test checks the previous copy as well as the replacement after a second download.

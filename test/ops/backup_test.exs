@@ -62,6 +62,27 @@ defmodule OptimalEngine.BackupTest do
   end
 
   describe "restore/2 into a target path" do
+    test "immediate retries preserve each previous database", %{tmp_dir: tmp} do
+      source = Path.join(tmp, "source.db")
+      target = Path.join(tmp, "current.db")
+      {:ok, db} = Exqlite.Sqlite3.open(source)
+      :ok = Exqlite.Sqlite3.execute(db, "CREATE TABLE example(id INTEGER PRIMARY KEY)")
+      :ok = Exqlite.Sqlite3.close(db)
+      checksum = sha256(source)
+
+      archives =
+        for previous <- ~w(first second third) do
+          File.write!(target, previous)
+
+          assert {:ok, %{archived: path}} =
+                   Backup.restore(source, target: target, checksum_sha256: checksum)
+
+          path
+        end
+
+      assert Enum.map(archives, &File.read!/1) == ~w(first second third)
+    end
+
     test "restores a cataloged backup and proves the bytes match", %{tmp_dir: tmp} do
       source = Path.join(tmp, "source.db")
       target = Path.join(tmp, "restored.db")
