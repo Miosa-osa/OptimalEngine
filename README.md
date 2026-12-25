@@ -1,6 +1,6 @@
 # Optimal Engine
 
-[![Release](https://img.shields.io/badge/Release-v0.6.0-0969DA.svg)](https://github.com/Miosa-osa/OptimalEngine/releases/tag/v0.6.0)
+[![Source](https://img.shields.io/badge/Source-v0.6.0-0969DA.svg)](https://github.com/Miosa-osa/OptimalEngine/releases)
 [![CI](https://github.com/Miosa-osa/OptimalEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/Miosa-osa/OptimalEngine/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Elixir](https://img.shields.io/badge/Elixir-1.17+-4B275F.svg)](mix.exs)
@@ -25,11 +25,14 @@ Run work            -> Tools, models, workflows, Skill Packages
 Project the state   -> Markdown, wiki pages, dashboards, exports, APIs
 ```
 
-## Latest Release (`v0.6.0`)
+## Source contract (`v0.6.0`)
 
-Current release: application `0.6.0`, API `v1`, contract schema `1`, expected migration `96` ([CHANGELOG.md](CHANGELOG.md), [MIOSA Forge Releases](https://forge.miosa.ai/osa/optimal-engine/releases), [GitHub Releases](https://github.com/Miosa-osa/OptimalEngine/releases/tag/v0.6.0)).
+This checkout tracks application `0.6.0`, API `v1`, contract schema `1`, expected migration `96` ([CHANGELOG.md](CHANGELOG.md), [MIOSA Forge Releases](https://forge.miosa.ai/osa/optimal-engine/releases), [GitHub Releases](https://github.com/Miosa-osa/OptimalEngine/releases)).
 
 Run Optimal Engine locally with a 1-click signed Local Engine install inside MIOSA Desktop (prebuilt `darwin-arm64` and `linux-x64` OTP bundles with Ed25519-verified checksums), or deploy managed Cloud Optimal Engine on MIOSA for always-on team and agent workspaces.
+
+See [Governed project libraries](docs/guides/governed-library.md) for inventory, source revisions, Change Agent review, citations and explicit transfers between Engines.
+Check the installed version and build SHA before using the library with a bundled or managed Engine.
 
 ## Measured
 

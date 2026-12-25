@@ -507,6 +507,17 @@
       "owns": []
     },
     {
+      "id": "docs-guides-governed-library",
+      "path": "docs/guides/governed-library.md",
+      "kind": "contract",
+      "status": "active",
+      "owner": "platform",
+      "scope": "optimal-engine",
+      "version": 1,
+      "effective": "2026-12-25",
+      "owns": []
+    },
+    {
       "id": "docs-guides-installation-and-deployment",
       "path": "docs/guides/installation-and-deployment.md",
       "kind": "reference",
