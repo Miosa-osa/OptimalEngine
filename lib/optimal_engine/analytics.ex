@@ -410,15 +410,15 @@ defmodule OptimalEngine.Analytics do
   # and the time it started, so a reused pid is told apart), and a sweep takes
   # only one whose owner is gone: another VM beside the Engine (`bin/optimal
   # eval`) or a restarted slots server never removes a live Engine's. One
-  # naming no owner (an older release's, or a system without /proc) goes only
+  # naming no owner (an older release's, or a system without process start times) goes only
   # once it is older than any statement or export can run.
   @leftover_prefixes ["~duckdb-tmp-", ".staging-"]
   @ownerless_max_age_s 3600
 
   @doc """
   This OS process as the owner of the directories it makes: `"o<pid>x<start>"`,
-  where `<start>` is the process start time from `/proc` (0 where there is no
-  `/proc`). `owner_tag/1` and `owner_tag/2` name another process.
+  where `<start>` identifies the start time from Linux procfs or macOS ps
+  (0 if unavailable). `owner_tag/1` and `owner_tag/2` name another process.
   """
   @spec owner_tag() :: String.t()
   def owner_tag do
@@ -435,18 +435,22 @@ defmodule OptimalEngine.Analytics do
 
   @spec owner_tag(pos_integer(), non_neg_integer() | nil) :: String.t()
   def owner_tag(os_pid, started \\ nil) when is_integer(os_pid) do
-    "o#{os_pid}x#{started || process_start(os_pid) || 0}"
+    start = started || process_start(os_pid)
+    "o#{os_pid}x#{if is_integer(start), do: start, else: 0}"
   end
 
   @doc """
   Whether the process a tag names still runs: `true`, `false`, or `nil` when
-  it cannot be told (no `/proc`, or a tag that names no start time).
+  it cannot be told (no process information, or a tag that names no start time).
   """
   @spec owner_alive?(String.t()) :: boolean() | nil
   def owner_alive?(tag) do
-    with [_, pid, started] <- Regex.run(~r/\Ao(\d+)x(\d+)\z/, tag),
-         true <- started != "0" and File.dir?("/proc/self") do
-      process_start(String.to_integer(pid)) == String.to_integer(started)
+    with [_, pid, started] <- Regex.run(~r/\Ao([1-9]\d{0,9})x(\d{1,24})\z/, tag),
+         true <- started != "0" do
+      case process_start(String.to_integer(pid)) do
+        :unknown -> nil
+        time -> time == String.to_integer(started)
+      end
     else
       _ -> nil
     end
@@ -457,9 +461,45 @@ defmodule OptimalEngine.Analytics do
   def leftover_name(prefix, tag),
     do: "#{prefix}-#{tag}-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
 
-  # The start time (field 22 of /proc/<pid>/stat), or nil for a process that
-  # is not there or is a zombie (it has exited and only waits to be reaped).
+  # Distinguish a dead owner (nil) from one we cannot inspect (:unknown).
   defp process_start(os_pid) do
+    case :os.type() do
+      {:unix, :darwin} -> mac_start(os_pid)
+      {:unix, :linux} -> if File.dir?("/proc/self"), do: proc_start(os_pid), else: :unknown
+      _ -> :unknown
+    end
+  end
+
+  # macOS has no procfs. A pid reused within the same second can only
+  # delay cleanup. Pin the timezone and locale across independent Engines.
+  defp mac_start(pid) do
+    args = ["-p", Integer.to_string(pid), "-o", "state=", "-o", "lstart="]
+
+    case System.cmd("/bin/ps", args, env: [{"LC_ALL", "C"}, {"TZ", "UTC"}], stderr_to_stdout: true) do
+      {line, 0} ->
+        case String.split(line) do
+          ["Z" <> _ | _] ->
+            nil
+
+          [_state, day, month, date, time, year] ->
+            :erlang.phash2({day, month, date, time, year}) + 2
+
+          _ ->
+            :unknown
+        end
+
+      {"", 1} ->
+        nil
+
+      _ ->
+        :unknown
+    end
+  rescue
+    ErlangError -> :unknown
+  end
+
+  # Field 22 in /proc/<pid>/stat. A zombie has exited and only waits to be reaped.
+  defp proc_start(os_pid) do
     with {:ok, stat} <- File.read("/proc/#{os_pid}/stat"),
          [_, after_name] <- String.split(stat, ") ", parts: 2),
          [state | fields] <- String.split(after_name, " "),
@@ -467,7 +507,9 @@ defmodule OptimalEngine.Analytics do
          {started, _} <- Integer.parse(Enum.at(fields, 18, "")) do
       started
     else
-      _ -> nil
+      {:error, :enoent} -> nil
+      false -> nil
+      _ -> :unknown
     end
   end
 
