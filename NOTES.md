@@ -135,3 +135,14 @@ With the large import fixture present, an unrelated tenant's two-row window used
 Migration 99 and the maintenance queries use (tenant_id, workspace_id, id) for tenant-scoped work, including the first workspace and the cursor after a pause.
 When both identifiers are supplied, they must match the chunk together.
 The globally scoped maintenance command can still walk all workspaces.
+
+## Subscription ownership and delivery
+
+For API subscriptions, the issuing key owns the feed.
+Two keys belonging to the same person can carry different grants.
+Creating a subscription requires both read and write access.
+Use the returned id for the event stream, pause, resume and delete requests, and supply the same workspace and key on each request.
+When rotating a key, recreate its subscriptions with the new key.
+Delivery checks the active key, workspace, reader grants and source citations before sending a real event.
+The test endpoint exercises delivery with a synthetic slug only.
+Legacy local subscriptions have no key owner, so keyed streams cannot attach to them.

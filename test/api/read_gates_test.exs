@@ -116,6 +116,52 @@ defmodule OptimalEngine.API.ReadGatesTest do
     }
   end
 
+  test "a subscription follows its key's citation, partition and revocation rules", ctx do
+    alias OptimalEngine.Memory.Surfacer
+
+    user = "user:alerts-#{ctx.n}"
+    reader = mint(ctx, @machine, user, ["read", "write"])
+    writer = mint(ctx, @machine, user, ["write"])
+    sibling = mint(ctx, %{}, user, ["read", "write"])
+
+    subscribe = fn token ->
+      conn(:post, "/api/subscriptions", Jason.encode!(%{workspace: ctx.ws, principal_id: "forged"}))
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("authorization", "Bearer " <> token)
+      |> Router.call(@opts)
+    end
+
+    assert subscribe.(writer).status == 403
+    resp = subscribe.(reader)
+    assert resp.status == 201
+    %{"id" => id} = Jason.decode!(resp.resp_body)
+
+    assert get_as("/api/surface/stream?" <> ws(ctx) <> "&subscription=" <> id, sibling).status ==
+             404
+
+    Surfacer.subscribe(id, self())
+
+    for memory <- [ctx.secret, ctx.team, ctx.plain] do
+      Surfacer.notify_memory_added(ctx.ws, memory.id)
+    end
+
+    for slug <- ["deal-room-#{ctx.n}", "docs-calendar-#{ctx.n}"] do
+      Surfacer.notify_wiki_updated(ctx.ws, slug)
+    end
+
+    plain = ctx.plain.id
+    calendar = "docs-calendar-#{ctx.n}"
+    assert_receive {:surface, %{envelope: %{slug: ^plain}}}, 3000
+    assert_receive {:surface, %{envelope: %{slug: ^calendar}}}, 3000
+    refute_received {:surface, _}
+
+    assert :ok = ApiKey.revoke(key_id(reader))
+    Surfacer.notify_memory_added(ctx.ws, ctx.confidential.id)
+    Surfacer.listener_stats()
+    refute_received {:surface, _}
+    Surfacer.unsubscribe(id, self())
+  end
+
   test "editing or promoting a record cannot expose a hidden memory or page", ctx do
     reader = mint(ctx, @machine, nil, ["read", "write"])
     writer = mint(ctx, @machine, nil, ["write"])

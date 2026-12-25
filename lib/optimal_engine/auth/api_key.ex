@@ -39,6 +39,8 @@ defmodule OptimalEngine.Auth.ApiKey do
           metadata: map()
         }
 
+  @columns "id, tenant_id, principal_id, prefix, name, scopes, workspace_scope, expires_at, created_at, last_used_at, revoked_at, metadata"
+
   defstruct id: nil,
             tenant_id: nil,
             principal_id: nil,
@@ -207,8 +209,7 @@ defmodule OptimalEngine.Auth.ApiKey do
     # tie; rowid breaks the tie, newest first, so pages never skip or repeat
     # (the id on PostgreSQL, which has no rowid: Store.Catalog.insertion_order/1).
     sql = """
-    SELECT id, tenant_id, principal_id, prefix, name, scopes, workspace_scope,
-           expires_at, created_at, last_used_at, revoked_at, metadata
+    SELECT #{@columns}
     FROM api_keys
     WHERE tenant_id = ?1 AND revoked_at IS NULL
     ORDER BY created_at DESC, #{OptimalEngine.Store.Catalog.insertion_order("id")} DESC
@@ -218,6 +219,23 @@ defmodule OptimalEngine.Auth.ApiKey do
     case Store.raw_query(sql, [tenant_id, limit, offset]) do
       {:ok, rows} -> {:ok, Enum.map(rows, &row_to_struct/1)}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc "Resolve an existing subscription's read grants at delivery time. Never authenticates an HTTP request."
+  @spec subscription_reader(String.t(), String.t(), String.t()) :: {:ok, t()} | :denied
+  def subscription_reader(tenant, workspace, id) do
+    sql = "SELECT #{@columns} FROM api_keys WHERE tenant_id = ?1 AND id = ?2 AND revoked_at IS NULL"
+
+    with {:ok, [row]} <- Store.raw_query(sql, [tenant, id]),
+         key <- row_to_struct(row),
+         false <- expired?(key),
+         false <- is_map(key.metadata["data_access"]),
+         true <- "*" in key.scopes or "read" in key.scopes,
+         true <- "*" in key.workspace_scope or workspace in key.workspace_scope do
+      {:ok, key}
+    else
+      _ -> :denied
     end
   end
 
@@ -409,14 +427,13 @@ defmodule OptimalEngine.Auth.ApiKey do
 
   defp get_by_id(id) do
     sql = """
-    SELECT id, tenant_id, principal_id, hashed_secret, prefix, name, scopes, workspace_scope,
-           expires_at, created_at, last_used_at, revoked_at, metadata
+    SELECT hashed_secret, #{@columns}
     FROM api_keys
     WHERE id = ?1
     """
 
     case Store.raw_query(sql, [id]) do
-      {:ok, [row]} -> {:ok, row_to_struct_with_hash(row)}
+      {:ok, [[hash | row]]} -> {:ok, Map.put(row_to_struct(row), :hashed_secret, hash)}
       {:ok, []} -> {:error, :not_found}
       other -> other
     end
@@ -464,41 +481,6 @@ defmodule OptimalEngine.Auth.ApiKey do
       revoked_at: revoked_at,
       metadata: decode_json_map(meta_json)
     }
-  end
-
-  # Used for verify — includes hashed_secret column (not stored in struct)
-  defp row_to_struct_with_hash([
-         id,
-         tenant_id,
-         principal_id,
-         hashed_secret,
-         prefix,
-         name,
-         scopes_json,
-         ws_scope_json,
-         expires_at,
-         created_at,
-         last_used_at,
-         revoked_at,
-         meta_json
-       ]) do
-    struct = %__MODULE__{
-      id: id,
-      tenant_id: tenant_id,
-      principal_id: principal_id,
-      prefix: prefix,
-      name: name,
-      scopes: decode_json_list(scopes_json, ["*"]),
-      workspace_scope: decode_json_list(ws_scope_json, ["*"]),
-      expires_at: expires_at,
-      created_at: created_at,
-      last_used_at: last_used_at,
-      revoked_at: revoked_at,
-      metadata: decode_json_map(meta_json)
-    }
-
-    # Attach hashed_secret outside the struct for verify — not a struct field
-    Map.put(struct, :hashed_secret, hashed_secret)
   end
 
   defp decode_json_list(nil, default), do: default

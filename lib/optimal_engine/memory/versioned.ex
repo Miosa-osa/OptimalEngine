@@ -602,12 +602,11 @@ defmodule OptimalEngine.Memory.Versioned do
     )
   end
 
-  defp notify_surfacer(%__MODULE__{workspace_id: ws_id, id: mem_id, metadata: meta}) do
-    if function_exported?(Surfacer, :notify_memory_added, 3) do
-      Surfacer.notify_memory_added(ws_id, mem_id, meta)
-    end
-
-    :ok
+  defp notify_surfacer(mem) do
+    Surfacer.notify_memory_added(mem.workspace_id, mem.id, %{
+      tenant_id: mem.tenant_id,
+      audience: mem.audience
+    })
   end
 
   defp generate_id do

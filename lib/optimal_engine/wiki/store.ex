@@ -97,6 +97,7 @@ defmodule OptimalEngine.Wiki.Store do
     OptimalEngine.Memory.Surfacer.notify_wiki_updated(
       workspace_id,
       page.slug,
+      tenant_id: page.tenant_id,
       audience: page.audience || "default",
       body_preview: body_preview,
       entities: extract_entities(page.frontmatter)

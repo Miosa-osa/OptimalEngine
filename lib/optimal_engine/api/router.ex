@@ -2778,30 +2778,27 @@ defmodule OptimalEngine.API.Router do
 
   # GET /api/subscriptions?workspace=default
   get "/api/subscriptions" do
-    workspace_id = query_param(conn, "workspace", OptimalEngine.Workspace.default_id())
+    workspace_id = conn.assigns[:workspace_id] || OptimalEngine.Workspace.default_id()
     {offset, limit} = Pagination.parse(conn)
 
-    total =
-      case OptimalEngine.Memory.Subscription.count(workspace_id: workspace_id) do
-        {:ok, n} -> n
-        _ -> 0
-      end
+    scope = [
+      workspace_id: workspace_id,
+      tenant_id: conn.assigns[:current_tenant] || "default",
+      principal_id: subscriber(conn)
+    ]
 
-    case OptimalEngine.Memory.Subscription.list(
-           workspace_id: workspace_id,
-           limit: limit,
-           offset: offset
-         ) do
-      {:ok, subs} ->
-        formatted = Enum.map(subs, &subscription_to_map/1)
-        pagination = Pagination.wrap(formatted, total, offset, limit)
+    with {:ok, total} <- OptimalEngine.Memory.Subscription.count(scope),
+         {:ok, subs} <-
+           OptimalEngine.Memory.Subscription.list([limit: limit, offset: offset] ++ scope) do
+      formatted = Enum.map(subs, &subscription_to_map/1)
+      pagination = Pagination.wrap(formatted, total, offset, limit)
 
-        json(conn, %{
-          workspace_id: workspace_id,
-          subscriptions: formatted,
-          pagination: pagination.pagination
-        })
-
+      json(conn, %{
+        workspace_id: workspace_id,
+        subscriptions: formatted,
+        pagination: pagination.pagination
+      })
+    else
       {:error, reason} ->
         send_resp(conn, 500, Jason.encode!(%{error: inspect(reason)}))
     end
@@ -2809,10 +2806,18 @@ defmodule OptimalEngine.API.Router do
 
   # POST /api/subscriptions
   # Body: {"workspace": "default", "scope": "topic", "scope_value": "pricing",
-  #        "categories": ["recent_actions","ownership"], "principal_id": "alice",
+  #        "categories": ["recent_actions","ownership"],
   #        "webhook_url": "https://…", "webhook_secret": "s3cr3t",
   #        "webhook_headers": {"x-custom": "value"}}
   post "/api/subscriptions" do
+    if read_access(conn) == :write_only do
+      send_resp(conn, 403, Jason.encode!(%{error: "permission_scope_denied"}))
+    else
+      create_subscription(conn)
+    end
+  end
+
+  defp create_subscription(conn) do
     body = conn.body_params || %{}
 
     # Collect webhook fields into metadata (stored as JSON in the metadata column)
@@ -2827,9 +2832,10 @@ defmodule OptimalEngine.API.Router do
 
     attrs =
       %{
-        workspace_id: Map.get(body, "workspace", OptimalEngine.Workspace.default_id()),
-        principal_id: Map.get(body, "principal_id"),
-        scope: parse_atom(Map.get(body, "scope", "workspace"), :workspace),
+        workspace_id: conn.assigns[:workspace_id] || OptimalEngine.Workspace.default_id(),
+        tenant_id: conn.assigns[:current_tenant] || "default",
+        principal_id: subscriber(conn),
+        scope: parse_atom(Map.get(body, "scope", "workspace"), :invalid),
         scope_value: Map.get(body, "scope_value"),
         activity: Map.get(body, "activity"),
         metadata: merged_metadata
@@ -2849,30 +2855,12 @@ defmodule OptimalEngine.API.Router do
 
   # POST /api/subscriptions/:id/pause
   post "/api/subscriptions/:id/pause" do
-    with {:ok, _sub} <- owned_subscription(conn, id),
-         :ok <- OptimalEngine.Memory.Subscription.pause(id) do
-      send_resp(conn, 204, "")
-    else
-      {:error, :not_found} ->
-        send_resp(conn, 404, Jason.encode!(%{error: "subscription not found"}))
-
-      other ->
-        send_resp(conn, 500, Jason.encode!(%{error: inspect(other)}))
-    end
+    mutate_subscription(conn, id, &OptimalEngine.Memory.Subscription.pause/1)
   end
 
   # POST /api/subscriptions/:id/resume
   post "/api/subscriptions/:id/resume" do
-    with {:ok, _sub} <- owned_subscription(conn, id),
-         :ok <- OptimalEngine.Memory.Subscription.resume(id) do
-      send_resp(conn, 204, "")
-    else
-      {:error, :not_found} ->
-        send_resp(conn, 404, Jason.encode!(%{error: "subscription not found"}))
-
-      other ->
-        send_resp(conn, 500, Jason.encode!(%{error: inspect(other)}))
-    end
+    mutate_subscription(conn, id, &OptimalEngine.Memory.Subscription.resume/1)
   end
 
   # POST /api/subscriptions/:id/test-webhook
@@ -2919,16 +2907,7 @@ defmodule OptimalEngine.API.Router do
 
   # DELETE /api/subscriptions/:id
   delete "/api/subscriptions/:id" do
-    with {:ok, _sub} <- owned_subscription(conn, id),
-         :ok <- OptimalEngine.Memory.Subscription.delete(id) do
-      send_resp(conn, 204, "")
-    else
-      {:error, :not_found} ->
-        send_resp(conn, 404, Jason.encode!(%{error: "subscription not found"}))
-
-      other ->
-        send_resp(conn, 500, Jason.encode!(%{error: inspect(other)}))
-    end
+    mutate_subscription(conn, id, &OptimalEngine.Memory.Subscription.delete/1)
   end
 
   # POST /api/surface/test  body: {"subscription":"sub:...","slug":"customer-portal-pricing-decision"}
@@ -2946,8 +2925,10 @@ defmodule OptimalEngine.API.Router do
         send_resp(conn, 400, Jason.encode!(%{error: "slug required"}))
 
       true ->
-        OptimalEngine.Memory.Surfacer.test_push(sub_id, slug)
-        send_resp(conn, 204, "")
+        with_active_subscription(conn, sub_id, fn sub ->
+          OptimalEngine.Memory.Surfacer.test_push(sub.id, slug, sub.tenant_id)
+          send_resp(conn, 204, "")
+        end)
     end
   end
 
@@ -2960,10 +2941,12 @@ defmodule OptimalEngine.API.Router do
     if sub_id == "" do
       send_resp(conn, 400, Jason.encode!(%{error: "subscription query param required"}))
     else
-      conn = stream_init(conn)
-      OptimalEngine.Memory.Surfacer.subscribe(sub_id, self())
-      send_sse(conn, "ready", %{subscription: sub_id})
-      stream_loop(conn, sub_id)
+      with_active_subscription(conn, sub_id, fn sub ->
+        conn = stream_init(conn)
+        OptimalEngine.Memory.Surfacer.subscribe(sub.id, self())
+        send_sse(conn, "ready", %{subscription: sub.id})
+        stream_loop(conn, sub.id)
+      end)
     end
   end
 
@@ -5344,22 +5327,38 @@ defmodule OptimalEngine.API.Router do
     |> Enum.any?(&match?({:ok, %{type: :symlink}}, File.lstat(&1)))
   end
 
-  # A subscription is reachable only from its own tenant and, for a scoped
-  # key, from a key that covers its workspace; anything else is not found.
+  # Two keys for one human may have different grants. Bind the feed to the
+  # issuing key and resolve its principal again when checking individual rows.
+  defp subscriber(%{assigns: %{current_api_key: %ApiKey{id: id}}}), do: "api_key:" <> id
+  defp subscriber(conn), do: Actor.of(conn)
+
+  defp mutate_subscription(conn, id, mutate) do
+    with {:ok, sub} <- owned_subscription(conn, id), :ok <- mutate.(sub) do
+      send_resp(conn, 204, "")
+    else
+      {:error, :not_found} ->
+        send_resp(conn, 404, Jason.encode!(%{error: "subscription not found"}))
+
+      _ ->
+        send_resp(conn, 500, Jason.encode!(%{error: "subscription update failed"}))
+    end
+  end
+
+  defp with_active_subscription(conn, id, callback) do
+    with {:ok, %{status: :active} = sub} <- owned_subscription(conn, id),
+         true <- is_nil(conn.assigns[:current_api_key]) or sub.principal_id == subscriber(conn) do
+      callback.(sub)
+    else
+      _ -> send_resp(conn, 404, Jason.encode!(%{error: "subscription not found"}))
+    end
+  end
+
   defp owned_subscription(conn, id) do
-    with {:ok, [[workspace_id]]} <-
-           OptimalEngine.Store.raw_query(
-             "SELECT workspace_id FROM surfacing_subscriptions WHERE id = ?1",
-             [id]
-           ),
-         true <- workspace_reachable?(conn, workspace_id),
-         {:ok, subs} <-
-           OptimalEngine.Memory.Subscription.list(
-             workspace_id: workspace_id,
-             status: :all,
-             limit: 100_000
-           ),
-         %{} = sub <- Enum.find(subs, &(&1.id == id)) do
+    tenant = conn.assigns[:current_tenant] || "default"
+
+    with {:ok, sub} <- OptimalEngine.Memory.Subscription.get(tenant, id),
+         true <- sub.principal_id in [nil, subscriber(conn)],
+         true <- workspace_reachable?(conn, sub.workspace_id) do
       {:ok, sub}
     else
       _ -> {:error, :not_found}
@@ -5372,15 +5371,13 @@ defmodule OptimalEngine.API.Router do
 
     tenant_ok =
       case OptimalEngine.Workspace.get(workspace_id) do
-        {:ok, workspace} -> workspace.tenant_id == tenant
-        _ -> tenant == "default"
+        {:ok, workspace} -> workspace.tenant_id == tenant and workspace.status == :active
+        {:error, :not_found} -> tenant == "default"
+        _ -> false
       end
 
-    scope_ok =
-      is_nil(key) or "*" in (key.workspace_scope || []) or
-        workspace_id in (key.workspace_scope || [])
-
-    tenant_ok and scope_ok
+    tenant_ok and OptimalEngine.Scope.serves?(workspace_id) and
+      OptimalEngine.API.WorkspaceAuthPlug.key_holds?(key, workspace_id)
   end
 
   defp write_upload_tempfile(bytes, filename) when is_binary(bytes) do
@@ -6064,8 +6061,8 @@ defmodule OptimalEngine.API.Router do
   # ── SSE plumbing for /api/surface/stream ────────────────────────────────
 
   defp subscription_to_map(s) do
-    # Strip webhook_secret from the API response — never expose signing keys
-    safe_metadata = Map.drop(s.metadata || %{}, ["webhook_secret"])
+    safe_metadata =
+      Map.drop(s.metadata || %{}, ["webhook_url", "webhook_secret", "webhook_headers"])
 
     %{
       id: s.id,
@@ -6084,17 +6081,8 @@ defmodule OptimalEngine.API.Router do
 
   defp parse_categories(nil), do: nil
 
-  defp parse_categories(list) when is_list(list) do
-    Enum.map(list, fn c ->
-      try do
-        String.to_existing_atom(c)
-      rescue
-        _ -> :unassigned
-      end
-    end)
-  end
-
-  defp parse_categories(_), do: nil
+  defp parse_categories(list) when is_list(list), do: Enum.map(list, &parse_atom(&1, :invalid))
+  defp parse_categories(_), do: [:invalid]
 
   defp stream_init(conn) do
     conn

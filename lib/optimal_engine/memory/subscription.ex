@@ -3,7 +3,7 @@ defmodule OptimalEngine.Memory.Subscription do
   Subscription describes what an agent (or human principal) wants pushed
   to them proactively. The Surfacer GenServer matches incoming events
   against active subscriptions and pushes envelopes through whatever
-  channels the subscriber is connected on (SSE today; webhook later).
+  channels the subscriber has configured (SSE or webhook).
 
   Scopes:
     * `:workspace` — anything in this workspace
@@ -16,10 +16,12 @@ defmodule OptimalEngine.Memory.Subscription do
   taxonomy can grow without a migration.
   """
 
+  alias OptimalEngine.Authority.CanonicalJSON
   alias OptimalEngine.Store
   alias OptimalEngine.Tenancy.Tenant
   alias OptimalEngine.Workspace
 
+  @columns "id, tenant_id, workspace_id, principal_id, scope, scope_value, categories, activity, status, created_at, metadata"
   @allowed_scopes [:workspace, :node, :topic, :audience]
 
   # Enterprise-relevant subset of Engramme's 18 categories.
@@ -84,18 +86,24 @@ defmodule OptimalEngine.Memory.Subscription do
   @spec create(map()) :: {:ok, t()} | {:error, term()}
   def create(attrs) when is_map(attrs) do
     workspace_id = Map.get(attrs, :workspace_id, Workspace.default_id())
-    tenant_id = Map.get(attrs, :tenant_id, Tenant.default_id())
+    tenant_id = Map.get_lazy(attrs, :tenant_id, fn -> Workspace.tenant_of(workspace_id) end)
     principal_id = Map.get(attrs, :principal_id)
     scope = Map.get(attrs, :scope, :workspace)
     scope_value = Map.get(attrs, :scope_value)
     categories = Map.get(attrs, :categories, @categories)
     activity = Map.get(attrs, :activity)
     metadata = Map.get(attrs, :metadata, %{})
-    id = Map.get(attrs, :id) || derive_id(workspace_id, principal_id, scope, scope_value)
+    id = Map.get(attrs, :id) || derive_id(tenant_id, workspace_id, principal_id, scope, scope_value)
 
     cond do
       scope not in @allowed_scopes ->
         {:error, {:invalid_scope, scope}}
+
+      scope != :workspace and not (is_binary(scope_value) and scope_value != "") ->
+        {:error, :missing_scope_value}
+
+      not (is_nil(scope_value) or is_binary(scope_value)) ->
+        {:error, :invalid_scope_value}
 
       not Enum.all?(categories, &(&1 in @categories)) ->
         {:error, {:invalid_category, Enum.find(categories, &(&1 not in @categories))}}
@@ -107,13 +115,18 @@ defmodule OptimalEngine.Memory.Subscription do
           categories, activity, status, metadata
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'active', ?9)
         ON CONFLICT(id) DO UPDATE SET
-          principal_id = excluded.principal_id,
           scope = excluded.scope,
           scope_value = excluded.scope_value,
           categories = excluded.categories,
           activity = excluded.activity,
           status = 'active',
-          metadata = excluded.metadata
+          metadata = excluded.metadata,
+          paused_at = NULL
+        WHERE surfacing_subscriptions.tenant_id = excluded.tenant_id
+          AND surfacing_subscriptions.workspace_id = excluded.workspace_id
+          AND (surfacing_subscriptions.principal_id = excluded.principal_id
+            OR (surfacing_subscriptions.principal_id IS NULL AND excluded.principal_id IS NULL))
+        RETURNING #{@columns}
         """
 
         params = [
@@ -129,143 +142,129 @@ defmodule OptimalEngine.Memory.Subscription do
         ]
 
         case Store.raw_query(sql, params) do
-          {:ok, _} ->
-            {:ok,
-             %__MODULE__{
-               id: id,
-               tenant_id: tenant_id,
-               workspace_id: workspace_id,
-               principal_id: principal_id,
-               scope: scope,
-               scope_value: scope_value,
-               categories: categories,
-               activity: activity,
-               status: :active,
-               metadata: metadata
-             }}
-
-          other ->
-            other
+          {:ok, [row]} -> {:ok, row_to_struct(row)}
+          {:ok, []} -> {:error, :scope_conflict}
+          other -> other
         end
     end
   end
 
-  @doc """
-  Lists subscriptions for a workspace.
+  @doc "Fetch one subscription by tenant and id, regardless of status."
+  @spec get(String.t(), String.t()) :: {:ok, t()} | {:error, term()}
+  def get(tenant_id, id) do
+    sql = "SELECT #{@columns} FROM surfacing_subscriptions WHERE tenant_id = ?1 AND id = ?2"
 
-  Options:
-    - `:workspace_id` — defaults to the default workspace
-    - `:status` — `:active` (default) | `:paused` | `:all`
-    - `:limit`  — max rows (default 50)
-    - `:offset` — row offset for pagination (default 0)
+    case Store.raw_query(sql, [tenant_id, id]) do
+      {:ok, [row]} -> {:ok, row_to_struct(row)}
+      {:ok, []} -> {:error, :not_found}
+      other -> other
+    end
+  end
+
+  @doc """
+  Lists subscriptions in a tenant and workspace, newest first.
+  A principal also sees shared subscriptions with no assigned owner.
+  Status defaults to active, with paused and all available.
   """
   @spec list(keyword()) :: {:ok, [t()]} | {:error, term()}
   def list(opts \\ []) do
-    workspace_id = Keyword.get(opts, :workspace_id, Workspace.default_id())
-    status = Keyword.get(opts, :status, :active)
+    {where, params} = filters(opts)
     limit = Keyword.get(opts, :limit, 50)
     offset = Keyword.get(opts, :offset, 0)
+    n = length(params)
 
-    {sql, params} =
-      case status do
-        :all ->
-          {"SELECT id, tenant_id, workspace_id, principal_id, scope, scope_value, categories, activity, status, created_at, metadata FROM surfacing_subscriptions WHERE workspace_id = ?1 ORDER BY created_at DESC LIMIT ?2 OFFSET ?3",
-           [workspace_id, limit, offset]}
-
-        :active ->
-          {"SELECT id, tenant_id, workspace_id, principal_id, scope, scope_value, categories, activity, status, created_at, metadata FROM surfacing_subscriptions WHERE workspace_id = ?1 AND status = 'active' ORDER BY created_at DESC LIMIT ?2 OFFSET ?3",
-           [workspace_id, limit, offset]}
-
-        :paused ->
-          {"SELECT id, tenant_id, workspace_id, principal_id, scope, scope_value, categories, activity, status, created_at, metadata FROM surfacing_subscriptions WHERE workspace_id = ?1 AND status = 'paused' ORDER BY created_at DESC LIMIT ?2 OFFSET ?3",
-           [workspace_id, limit, offset]}
-      end
-
-    case Store.raw_query(sql, params) do
-      {:ok, rows} -> {:ok, Enum.map(rows, &row_to_struct/1)}
-      other -> other
-    end
+    select_rows(
+      where <> " ORDER BY created_at DESC, id DESC LIMIT ?#{n + 1} OFFSET ?#{n + 2}",
+      params ++ [limit, offset]
+    )
   end
 
-  @doc """
-  Counts subscriptions for a workspace. Accepts the same `:workspace_id` and `:status` opts as `list/1`.
-  """
+  @doc "Counts subscriptions using the same filters as list/1."
   @spec count(keyword()) :: {:ok, non_neg_integer()} | {:error, term()}
   def count(opts \\ []) do
-    workspace_id = Keyword.get(opts, :workspace_id, Workspace.default_id())
-    status = Keyword.get(opts, :status, :active)
+    {where, params} = filters(opts)
 
-    {sql, params} =
-      case status do
-        :all ->
-          {"SELECT COUNT(*) FROM surfacing_subscriptions WHERE workspace_id = ?1", [workspace_id]}
-
-        :active ->
-          {"SELECT COUNT(*) FROM surfacing_subscriptions WHERE workspace_id = ?1 AND status = 'active'",
-           [workspace_id]}
-
-        :paused ->
-          {"SELECT COUNT(*) FROM surfacing_subscriptions WHERE workspace_id = ?1 AND status = 'paused'",
-           [workspace_id]}
-      end
-
-    case Store.raw_query(sql, params) do
-      {:ok, [[n]]} -> {:ok, n}
-      {:ok, []} -> {:ok, 0}
-      other -> other
-    end
+    with {:ok, [[n]]} <-
+           Store.raw_query("SELECT COUNT(*) FROM surfacing_subscriptions " <> where, params),
+         do: {:ok, n}
   end
 
-  @doc "Lists ALL active subscriptions across workspaces — used by Surfacer."
-  @spec list_all_active() :: [t()]
-  def list_all_active do
-    case Store.raw_query(
-           "SELECT id, tenant_id, workspace_id, principal_id, scope, scope_value, categories, activity, status, created_at, metadata FROM surfacing_subscriptions WHERE status = 'active'",
-           []
-         ) do
-      {:ok, rows} -> Enum.map(rows, &row_to_struct/1)
+  @doc "All active subscribers eligible for an event in one workspace."
+  @spec active_in(String.t(), String.t()) :: [t()]
+  def active_in(tenant_id, workspace_id) do
+    {where, params} = filters(tenant_id: tenant_id, workspace_id: workspace_id)
+
+    case select_rows(where, params) do
+      {:ok, subs} -> subs
       _ -> []
     end
   end
 
-  @doc "Pauses a subscription."
-  @spec pause(String.t()) :: :ok | {:error, term()}
-  def pause(id) when is_binary(id) do
-    case Store.raw_query(
-           "UPDATE surfacing_subscriptions SET status = 'paused', paused_at = datetime('now') WHERE id = ?1",
-           [id]
-         ) do
-      {:ok, _} -> :ok
-      other -> other
+  defp filters(opts) do
+    workspace = Keyword.get(opts, :workspace_id, Workspace.default_id())
+    tenant = Keyword.get_lazy(opts, :tenant_id, fn -> Workspace.tenant_of(workspace) end)
+
+    status =
+      case Keyword.get(opts, :status, :active) do
+        :all -> ""
+        :active -> " AND status = 'active'"
+        :paused -> " AND status = 'paused'"
+      end
+
+    where = "WHERE tenant_id = ?1 AND workspace_id = ?2" <> status
+
+    case opts[:principal_id] do
+      nil -> {where, [tenant, workspace]}
+      id -> {where <> " AND (principal_id IS NULL OR principal_id = ?3)", [tenant, workspace, id]}
     end
   end
 
-  @doc "Re-activates a paused subscription."
-  @spec resume(String.t()) :: :ok | {:error, term()}
-  def resume(id) when is_binary(id) do
-    case Store.raw_query(
-           "UPDATE surfacing_subscriptions SET status = 'active', paused_at = NULL WHERE id = ?1",
-           [id]
-         ) do
-      {:ok, _} -> :ok
-      other -> other
-    end
+  defp select_rows(where, params) do
+    with {:ok, rows} <-
+           Store.raw_query("SELECT #{@columns} FROM surfacing_subscriptions " <> where, params),
+         do: {:ok, Enum.map(rows, &row_to_struct/1)}
   end
+
+  @doc "Pauses a subscription."
+  def pause(sub),
+    do:
+      mutate(
+        sub,
+        "UPDATE surfacing_subscriptions SET status = 'paused', paused_at = datetime('now')"
+      )
+
+  @doc "Reactivates a paused subscription."
+  def resume(sub),
+    do: mutate(sub, "UPDATE surfacing_subscriptions SET status = 'active', paused_at = NULL")
 
   @doc "Deletes a subscription."
-  @spec delete(String.t()) :: :ok | {:error, term()}
-  def delete(id) when is_binary(id) do
-    case Store.raw_query("DELETE FROM surfacing_subscriptions WHERE id = ?1", [id]) do
-      {:ok, _} -> :ok
+  def delete(sub), do: mutate(sub, "DELETE FROM surfacing_subscriptions")
+
+  # HTTP callers pass the row they authorized. Scope the mutation itself in
+  # case the subscription changed between the lookup and the write.
+  defp mutate(%__MODULE__{} = sub, sql) do
+    where = " WHERE tenant_id = ?1 AND workspace_id = ?2 AND id = ?3"
+    args = [sub.tenant_id, sub.workspace_id, sub.id]
+
+    {where, args} =
+      if sub.principal_id,
+        do: {where <> " AND principal_id = ?4", args ++ [sub.principal_id]},
+        else: {where <> " AND principal_id IS NULL", args}
+
+    case Store.raw_query(sql <> where <> " RETURNING id", args) do
+      {:ok, [[_]]} -> :ok
+      {:ok, []} -> {:error, :not_found}
       other -> other
     end
   end
 
-  # ── Helpers ─────────────────────────────────────────────────────────────
+  defp mutate(id, sql) when is_binary(id) do
+    with {:ok, _} <- Store.raw_query(sql <> " WHERE id = ?1", [id]), do: :ok
+  end
 
-  defp derive_id(workspace_id, principal_id, scope, scope_value) do
-    bits = [workspace_id, principal_id || "anon", Atom.to_string(scope), scope_value || "*"]
-    "sub:" <> Enum.join(bits, ":")
+  # Opaque, URL-safe identifiers keep topic names and key ids out of stream URLs.
+  defp derive_id(tenant, workspace, principal, scope, value) do
+    "sub:" <> CanonicalJSON.hash([tenant, workspace, principal, Atom.to_string(scope), value])
   end
 
   defp encode_categories(cats) do
