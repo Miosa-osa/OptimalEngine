@@ -129,4 +129,18 @@ defmodule OptimalEngine.Library.Schema do
         """}
      ]}
   end
+
+  def semantic_migration do
+    {96, "library: optional local section vectors",
+     [
+       {"library_embeddings",
+        """
+        CREATE TABLE library_embeddings (
+          section_id TEXT NOT NULL REFERENCES library_sections(id) ON DELETE CASCADE,
+          model TEXT NOT NULL, section_digest TEXT NOT NULL, embedding TEXT NOT NULL,
+          PRIMARY KEY(section_id,model)
+        )
+        """}
+     ]}
+  end
 end

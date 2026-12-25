@@ -873,4 +873,93 @@ defmodule OptimalEngine.API.LibraryTest do
              &String.starts_with?(&1, "library_")
            )
   end
+
+  defmodule LocalEmbed do
+    @behaviour Plug
+    def init(opts), do: opts
+
+    def call(conn, opts) do
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      %{"input" => input} = Jason.decode!(body)
+      send(opts[:owner], {:embedded, input, Plug.Conn.get_req_header(conn, "authorization")})
+      if Enum.any?(input, &String.contains?(&1, "timeout")), do: Process.sleep(1500)
+
+      data =
+        for {text, n} <- Enum.with_index(input) do
+          positive = String.contains?(text, "inventory") or String.contains?(text, "stockroom")
+          vector = if positive, do: [1, 0], else: [0, 1]
+          %{index: n, embedding: vector ++ List.duplicate(0, 766)}
+        end
+
+      Plug.Conn.send_resp(conn, 200, Jason.encode!(%{data: data}))
+    end
+  end
+
+  defp local_model(port) do
+    original = System.get_env("OPTIMAL_LIBRARY_EMBED_PORT")
+
+    if port,
+      do: System.put_env("OPTIMAL_LIBRARY_EMBED_PORT", to_string(port)),
+      else: System.delete_env("OPTIMAL_LIBRARY_EMBED_PORT")
+
+    on_exit(fn ->
+      if original,
+        do: System.put_env("OPTIMAL_LIBRARY_EMBED_PORT", original),
+        else: System.delete_env("OPTIMAL_LIBRARY_EMBED_PORT")
+    end)
+  end
+
+  test "lexical is independent of local models and fallback is explicit", ctx do
+    local_model(nil)
+    doc = call(ctx, :post, "capture", master())
+    assert %{"semantic" => %{"enabled" => false}} = call(ctx, :get, "status")
+
+    assert %{"hits" => [_], "mode" => "lexical", "fallback" => "disabled"} =
+             call(ctx, :get, "search", %{"q" => "dispatch", "mode" => "hybrid"})
+
+    call(ctx, :post, "embed", %{"revision_id" => doc["revision_id"], "request_id" => "e0"}, 422)
+    call(ctx, :get, "search", %{"q" => "dispatch", "mode" => "unknown"}, 422)
+  end
+
+  test "local semantic lookup is opt-in, separately measured and cannot cross project boundaries",
+       ctx do
+    ref = LocalEmbed
+    {:ok, _} = Plug.Cowboy.http(LocalEmbed, [owner: self()], port: 0, ip: {127, 0, 0, 1}, ref: ref)
+    on_exit(fn -> Plug.Cowboy.shutdown(ref) end)
+    local_model(:ranch.get_port(ref))
+    old = System.get_env("OPTIMAL_EMBED_API_KEY")
+    System.put_env("OPTIMAL_EMBED_API_KEY", "unrelated-test-key")
+
+    on_exit(fn ->
+      if old,
+        do: System.put_env("OPTIMAL_EMBED_API_KEY", old),
+        else: System.delete_env("OPTIMAL_EMBED_API_KEY")
+    end)
+
+    doc = call(ctx, :post, "capture", master())
+    args = %{"revision_id" => doc["revision_id"], "request_id" => "e1"}
+    call(ctx, :post, "embed", Map.put(args, "project", "other"), 404)
+    assert %{"hits" => []} = call(ctx, :get, "search", %{"q" => "stockroom"})
+    refute_received {:embedded, _, _}
+    assert %{"sections" => 2, "next" => nil} = receipt = call(ctx, :post, "embed", args)
+    assert_receive {:embedded, [_, _], []}
+    assert ^receipt = call(ctx, :post, "embed", args)
+    refute_received {:embedded, _, _}
+    assert %{"semantic" => %{"indexed" => 2, "sections" => 2}} = call(ctx, :get, "status")
+    q = %{"q" => "stockroom", "mode" => "semantic"}
+    assert %{"hits" => [hit], "mode" => "semantic"} = call(ctx, :get, "search", q)
+    assert_receive {:embedded, ["search_query: stockroom"], []}
+    assert hit["revision_id"] == doc["revision_id"] and hit["section"] == 1
+    assert %{"hits" => []} = call(ctx, :get, "search", Map.put(q, "project", "another"))
+
+    assert %{"hits" => [_ | _], "mode" => "hybrid"} =
+             call(ctx, :get, "search", %{"q" => "inventory", "mode" => "hybrid"})
+
+    assert %{"hits" => [_], "fallback" => "unavailable", "mode" => "lexical"} =
+             call(ctx, :get, "search", %{"q" => "dispatch timeout", "mode" => "hybrid"})
+
+    assert %{"hits" => [_]} = call(ctx, :get, "search", %{"q" => "dispatch"})
+    call(ctx, :post, "reindex", Map.put(args, "request_id", "rebuild"))
+    assert %{"semantic" => %{"indexed" => 0, "sections" => 2}} = call(ctx, :get, "status")
+  end
 end

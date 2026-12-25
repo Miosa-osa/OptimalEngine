@@ -22,6 +22,7 @@ defmodule OptimalEngine.Library do
 
   def run(scope, :bind, p), do: Repository.write(scope, "bind", p, &Repository.bind(&1, p))
   def run(scope, :status, _p), do: Repository.read(scope, &Search.status/1)
+  def run(scope, :embed, p), do: OptimalEngine.Library.Semantic.index(scope, p)
   def run(scope, :search, p), do: Search.search(scope, p)
   def run(scope, :reindex, p), do: Repository.write(scope, "reindex", p, &Search.rebuild(&1, p))
 

@@ -165,6 +165,7 @@ defmodule OptimalEngine.API.PermissionPlug do
             "/api/library/facts",
             "/api/library/retract",
             "/api/library/erase",
+            "/api/library/embed",
             "/api/library/reindex"
           ] ->
         "library:manage"

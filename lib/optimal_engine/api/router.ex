@@ -4834,6 +4834,7 @@ defmodule OptimalEngine.API.Router do
   post("/api/library/bind", do: LibraryAPI.handle(conn, :bind))
   get("/api/library/status", do: LibraryAPI.handle(conn, :status))
   get("/api/library/search", do: LibraryAPI.handle(conn, :search))
+  post("/api/library/embed", do: LibraryAPI.handle(conn, :embed))
   post("/api/library/reindex", do: LibraryAPI.handle(conn, :reindex))
   get("/api/library/proposals", do: LibraryAPI.handle(conn, :proposals))
   post("/api/library/proposals", do: LibraryAPI.handle(conn, :propose))

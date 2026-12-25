@@ -197,6 +197,23 @@ defmodule OptimalEngine.Library.Repository do
     {nil, receipt, receipt}
   end
 
+  # Look up the same replay fence before work outside the transaction.
+  # The commit path checks it again after taking the write snapshot.
+  def replay(q, op, input) do
+    request = digest(text(input["request_id"], 128))
+    hash = CanonicalJSON.hash([op, Map.drop(input, ~w(actor_id tenant tenant_id))])
+
+    case rows(
+           q,
+           "SELECT fingerprint,response FROM library_events WHERE space_id=?1 AND actor=?2 AND request_id=?3",
+           [q.space, q.scope.actor, request]
+         ) do
+      [[^hash, saved]] -> {:replay, Jason.decode!(saved)}
+      [] -> {:new, request, hash}
+      _ -> fail(:request_conflict)
+    end
+  end
+
   def write(%Access{} = s, op, input, fun) do
     Store.transaction(fn tx ->
       guarded(fn ->
@@ -210,8 +227,6 @@ defmodule OptimalEngine.Library.Repository do
         check(input["expected_node_id"] in [nil, q.node], :conflict)
         check(input["expected_classification"] in [nil, s.classification], :conflict)
         check(input["expected_owner"] in [nil, s.owner], :conflict)
-        request = digest(text(input["request_id"], 128))
-        hash = CanonicalJSON.hash([op, Map.drop(input, ~w(actor_id tenant tenant_id))])
 
         execute(
           q,
@@ -222,14 +237,9 @@ defmodule OptimalEngine.Library.Repository do
           [s.id, s.tenant, s.org, s.workspace, s.project, s.owner, s.visibility, s.classification]
         )
 
-        case rows(
-               q,
-               "SELECT fingerprint,response FROM library_events WHERE space_id=?1 AND actor=?2 AND request_id=?3",
-               [s.id, s.actor, request]
-             ) do
-          [[^hash, saved]] -> Jason.decode!(saved)
-          [] -> commit(q, op, request, hash, fun)
-          _ -> fail(:request_conflict)
+        case replay(q, op, input) do
+          {:replay, saved} -> saved
+          {:new, request, hash} -> commit(q, op, request, hash, fun)
         end
       end)
     end)

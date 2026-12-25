@@ -15,7 +15,7 @@ defmodule OptimalEngine.Library.Release do
   @max 1_500_000
 
   def run(s, op, p) do
-    with {:ok, :ok} <- guarded(fn -> Access.human!(s, "library:publish") end),
+    with {:ok, :ok} <- Repository.read(s, fn _ -> Access.human!(s, "library:publish") end),
          {:ok, key} <- signer(s) do
       case op do
         :identity -> Repository.read(s, fn _ -> identity(s, key) end)

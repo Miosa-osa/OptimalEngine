@@ -4,7 +4,7 @@ defmodule OptimalEngine.Library.Search do
   section that supplied the answer. No document text goes to an external model.
   """
   alias OptimalEngine.{EntityRegistry, Store.FullText}
-  alias OptimalEngine.Library.{Access, Documents, Repository, Taxonomy}
+  alias OptimalEngine.Library.{Access, Documents, Repository, Taxonomy, Semantic}
   import OptimalEngine.Library.Repository
 
   @stop ~w(a an and are as at by can did do does for from how i in is it me my of on or our please should tell that the this to was what when where which who why with would you)
@@ -68,6 +68,7 @@ defmodule OptimalEngine.Library.Search do
       "pending" => pending,
       "proposals" => props,
       "mode" => "lexical",
+      "semantic" => Semantic.status(q),
       "workspace_sync_enabled" => workspace_sync?(q),
       "sync" => false
     })
@@ -78,14 +79,15 @@ defmodule OptimalEngine.Library.Search do
   end
 
   def search(scope, p) do
-    with :ok <- FullText.refresh(["library_fts"]) do
-      Repository.read(scope, &find(&1, p))
-    else
-      _ -> {:error, :storage_failure}
+    with {:ok, query} <- Semantic.query(scope, p) do
+      case FullText.refresh(["library_fts"]) do
+        :ok -> Repository.read(scope, &find(&1, p, query))
+        _ -> {:error, :storage_failure}
+      end
     end
   end
 
-  defp find(q, p) do
+  defp find(q, p, query) do
     tokens =
       p["q"]
       |> text(512)
@@ -129,6 +131,8 @@ defmodule OptimalEngine.Library.Search do
         [param, q.space]
       )
 
+    {matches, retrieval} = Semantic.rank(q, current, matches, query)
+
     hits =
       Enum.map(matches, fn [doc, title, type, rev, sha, n, body, branch] ->
         section = Documents.section!(Documents.revision(q, rev), n)
@@ -158,8 +162,8 @@ defmodule OptimalEngine.Library.Search do
 
     Map.merge(Access.describe(q.scope), %{
       "hits" => hits,
-      "expanded_labels" => aliases,
-      "mode" => "lexical"
+      "expanded_labels" => aliases
     })
+    |> Map.merge(retrieval)
   end
 end

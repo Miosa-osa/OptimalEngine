@@ -19,6 +19,7 @@ defmodule OptimalEngine.API.LibraryAPI do
     end
   end
 
+  defp status(:embedding_unavailable), do: 503
   defp status(:key_required), do: 401
   defp status(:not_found), do: 404
   defp status(:forbidden), do: 403
