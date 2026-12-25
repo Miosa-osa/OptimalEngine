@@ -204,3 +204,9 @@ A row contention regression waits for an actual blocked write and verifies the e
 The scheduler test now finishes the boot install before removing its trigger and releases the writer after the blocked install returns.
 The injected timeout ends before the recovery probe.
 The installer test releases the held lock at the first wait, so archive verification time cannot preempt the check.
+
+## Quality snapshots
+
+A workspace score only counts as recorded after its snapshot insert succeeds.
+An insert failure returns an error for that workspace and the rest of the scheduled pass continues.
+The test suite runs the pass explicitly against both stores so its timer cannot race the tests that simulate an unavailable store.
