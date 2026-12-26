@@ -68,21 +68,48 @@ def request_for(base_url: str, endpoint: str, query: str, workspace: str) -> url
     )
 
 
-def execute(base_url: str, endpoint: str, query: str, workspace: str, timeout: float) -> dict[str, Any]:
+# Do not let a login redirect count as a successful Engine request.
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+RESPONSE_FIELDS = {
+    "search": "results",
+    "rag": "envelope",
+    "rag-fast": "envelope",
+    "rag-governed-tiered": "context_package",
+    "rag-governed-reconstructive": "context_package",
+    "assemble": "sources",
+    "reconstruct": "facts",
+}
+OPENER = urllib.request.build_opener(NoRedirects())
+
+
+def execute(base_url: str, endpoint: str, query: str, workspace: str, timeout: float,
+            key: str | None = None) -> dict[str, Any]:
     started = time.perf_counter()
     try:
         request = request_for(base_url, endpoint, query, workspace)
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        if key:
+            request.add_unredirected_header("Authorization", "Bearer " + key)
+        with OPENER.open(request, timeout=timeout) as response:
             body = response.read()
             status = response.status
-        return {
-            "ok": 200 <= status < 300,
-            "status": status,
-            "latency_ms": (time.perf_counter() - started) * 1000,
-            "bytes": len(body),
-        }
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        try:
+            data = json.loads(body)
+        except (ValueError, UnicodeError):
+            data = None
+        ok = (status == 200 and isinstance(data, dict) and "error" not in data
+              and data.get(RESPONSE_FIELDS[endpoint]) is not None)
+        result = {"ok": ok, "status": status, "latency_ms": elapsed_ms, "bytes": len(body)}
+        if not ok:
+            result["error"] = "Unexpected Engine response"
+        return result
     except urllib.error.HTTPError as error:
-        body = error.read()
+        with error:
+            body = error.read()
         return {
             "ok": False,
             "status": error.code,
@@ -96,7 +123,7 @@ def execute(base_url: str, endpoint: str, query: str, workspace: str, timeout: f
             "status": None,
             "latency_ms": (time.perf_counter() - started) * 1000,
             "bytes": 0,
-            "error": f"{type(error).__name__}: {error}",
+            "error": type(error).__name__,
         }
 
 
@@ -139,18 +166,19 @@ def summarize(rows: list[dict[str, Any]], elapsed: float, target: dict[str, Any]
         "p99_ms": metrics["latency_ms"]["p99"] <= float(target.get("p99_ms", math.inf)),
     }
     metrics["gates"] = gates
-    metrics["passed"] = all(gates.values())
+    metrics["passed"] = bool(successful_latencies) and all(gates.values())
     return metrics
 
 
-def run_endpoint(args: argparse.Namespace, profile: dict[str, Any], endpoint: str) -> dict[str, Any]:
+def run_endpoint(args: argparse.Namespace, profile: dict[str, Any], endpoint: str,
+                 key: str | None = None) -> dict[str, Any]:
     requests = args.requests or int(profile["requests"])
     concurrency = args.concurrency or int(profile["concurrency"])
     warmup = args.warmup if args.warmup is not None else int(profile.get("warmup", 0))
     queries = profile["queries"]
 
     for index in range(warmup):
-        execute(args.engine_url, endpoint, queries[index % len(queries)], args.workspace, args.timeout)
+        execute(args.engine_url, endpoint, queries[index % len(queries)], args.workspace, args.timeout, key)
 
     started = time.perf_counter()
     with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
@@ -169,10 +197,11 @@ def run_endpoint(args: argparse.Namespace, profile: dict[str, Any], endpoint: st
                 queries[index % len(queries)],
                 args.workspace,
                 args.timeout,
+                key,
             ))
         rows = [future.result() for future in futures]
     elapsed = time.perf_counter() - started
-    metrics = summarize(rows, elapsed, profile.get("targets", {}).get(endpoint, {}))
+    metrics = summarize(rows, elapsed, profile["targets"][endpoint])
     metrics["endpoint"] = endpoint
     metrics["concurrency"] = concurrency
     metrics["warmup_requests"] = warmup
@@ -188,7 +217,9 @@ def main() -> int:
     parser.add_argument("--profiles", default="benchmarks/configs/system_profiles.json")
     parser.add_argument("--engine-url", default="http://127.0.0.1:4200")
     parser.add_argument("--workspace", default="default:example")
-    parser.add_argument("--endpoints", default="search,rag,assemble,reconstruct")
+    parser.add_argument("--endpoints", help="Comma-separated endpoints with targets in this profile")
+    parser.add_argument("--authenticated", action="store_true",
+                        help="Use OPTIMAL_BENCH_KEY for this Engine over loopback or HTTPS")
     parser.add_argument("--requests", type=int)
     parser.add_argument("--concurrency", type=int)
     parser.add_argument(
@@ -205,24 +236,48 @@ def main() -> int:
     parser.add_argument("--out")
     args = parser.parse_args()
 
+    try:
+        url = urllib.parse.urlsplit(args.engine_url)
+        if (url.scheme not in {"http", "https"} or not url.hostname or url.port == 0
+                or url.username is not None or url.query or url.fragment):
+            raise ValueError("expected an HTTP(S) URL without userinfo, query or fragment")
+    except ValueError:
+        parser.error("invalid --engine-url (use an HTTP(S) URL without credentials, query or fragment)")
+    key = None
+    if args.authenticated:
+        if url.scheme != "https" and url.hostname not in {"127.0.0.1", "::1", "localhost"}:
+            parser.error("--authenticated requires a loopback address or HTTPS")
+        key = os.environ.get("OPTIMAL_BENCH_KEY")
+        if not key or not key.isascii() or not key.isprintable() or " " in key:
+            parser.error("--authenticated requires a nonempty OPTIMAL_BENCH_KEY without whitespace")
+
     profile = load_profile(Path(args.profiles), args.profile)
-    endpoints = [value.strip() for value in args.endpoints.split(",") if value.strip()]
-    valid = {
-        "search",
-        "rag",
-        "rag-fast",
-        "rag-governed-tiered",
-        "rag-governed-reconstructive",
-        "assemble",
-        "reconstruct",
-    }
-    invalid = sorted(set(endpoints) - valid)
-    if invalid:
-        parser.error(f"unsupported endpoints: {', '.join(invalid)}")
+    targets = profile["targets"]
+    if args.endpoints is None:
+        endpoints = [e for e in ("search", "rag", "assemble", "reconstruct") if e in targets]
+    else:
+        endpoints = [value.strip() for value in args.endpoints.split(",") if value.strip()]
+    if not endpoints:
+        parser.error("select at least one endpoint")
+    for endpoint in endpoints:
+        if endpoint not in RESPONSE_FIELDS or not targets.get(endpoint):
+            parser.error(f"unsupported endpoint or missing target for {endpoint}")
+    for name in ("requests", "concurrency", "warmup"):
+        value = getattr(args, name)
+        if value is None:
+            value = int(profile.get(name, 0))
+        if value < (0 if name == "warmup" else 1):
+            parser.error(f"invalid {name} count")
+    for value in (args.timeout, args.request_rate):
+        if value is not None and (not math.isfinite(value) or value <= 0):
+            parser.error("timeout and request rate must be positive and finite")
+    if not profile["queries"]:
+        parser.error("the profile must include queries")
 
     result = {
         "benchmark_version": "system-benchmark-v1",
         "profile": args.profile,
+        "authenticated": bool(key),
         "workspace": args.workspace,
         "engine_url": args.engine_url,
         "environment": {
@@ -230,7 +285,7 @@ def main() -> int:
             "platform": platform.platform(),
             "cpu_count": os.cpu_count(),
         },
-        "endpoints": [run_endpoint(args, profile, endpoint) for endpoint in endpoints],
+        "endpoints": [run_endpoint(args, profile, endpoint, key) for endpoint in endpoints],
     }
     result["passed"] = all(endpoint["passed"] for endpoint in result["endpoints"])
     output = json.dumps(result, indent=2, sort_keys=True)

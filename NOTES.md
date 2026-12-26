@@ -26,6 +26,10 @@
 - 2026-08-13: Behavioral benchmark seeding must honor API rate limits and support recorded-run resume because governed promotion creates several writes per case.
 - 2026-08-13: Release benchmark reports must distinguish executed regressions, public data contracts, paced smoke measurements, and production qualification so a green harness cannot overstate coverage.
 - 2026-08-13: Every benchmark history row carries the Engine commit and dataset SHA-256 hashes, and pass-to-fail changes are first-class regressions.
+- Authenticated endpoint benchmarks require both `--authenticated` and a scoped `OPTIMAL_BENCH_KEY`.
+  A successful response measures the read path, while ranking and citation checks require fixtures with known answers.
+- The schedule cost tests retire their synthetic workspaces on exit.
+  Leaving 1,599 active fixtures made an unrelated scheduler test exceed its 60-second limit on PostgreSQL when it ran late in the suite.
 - 2026-08-13: Semantic embedding hashes must cover the exact searchable representation, including contextual metadata and task prefixes, rather than canonical Memory content alone.
 - 2026-08-13: Benchmark evidence addresses and gold labels are evaluation metadata, not retrieval features, and contextual retrieval projections must exclude them.
 - 2026-08-13: Named Memory embedding projections require `(memory_id, model)` identity; keying only by Memory silently replaces earlier projections and makes ensemble results invalid.
