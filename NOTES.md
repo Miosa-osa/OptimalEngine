@@ -217,3 +217,10 @@ The HTTP listener starts only after authentication has registered or rotated the
 The first authenticated request must succeed on a fresh store without a retry.
 A lexical search across all record types inherits lexical memory search unless the caller explicitly requests hybrid memory search.
 A request for matching text should still finish when the embedding service is offline.
+
+## Installed release checks
+
+Use the registered workspace ID from the creation response for the whole conformance run, including scoped reads, operating-loop writes and cleanup.
+A missing ID must never cause a write or archive against a guessed slug.
+Validate the pre-send report fields even on HTTP 200.
+An installed release can ship Mix modules without a running Mix application, so the checkout verifies the generated API reference and the installed checker reports that repository-only check as skipped.
