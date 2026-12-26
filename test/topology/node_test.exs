@@ -4,6 +4,23 @@ defmodule OptimalEngine.Topology.NodeTest do
   alias OptimalEngine.Topology.Node
 
   describe "upsert/1" do
+    test "a parent cannot become its own descendant" do
+      slug = "root-#{System.unique_integer([:positive])}"
+      root = %{slug: slug, name: "Root", kind: :unit}
+      assert {:ok, parent} = Node.upsert(root)
+
+      assert {:ok, child} =
+               Node.upsert(%{
+                 slug: "#{slug}-child",
+                 name: "Child",
+                 kind: :project,
+                 parent_id: parent.id
+               })
+
+      assert {:error, :parent_cycle} = Node.upsert(Map.put(root, :parent_id, child.id))
+      assert {:ok, %{parent_id: nil}} = Node.get(parent.id, [])
+    end
+
     test "creates a node with defaults" do
       slug = "test-node-#{System.unique_integer([:positive])}"
 

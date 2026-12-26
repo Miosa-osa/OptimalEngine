@@ -214,8 +214,31 @@ Open loops move, but their de-duplication key is built from the id, so a loop de
 
 ## Repairing node types and the hierarchy
 
+To put a project under a team, create the team first with `POST /api/nodes`.
+Use its returned `id` as the project's `parent_id` in the same workspace.
+For example, if the team ID is `default:default:field:dispatch`, submit the project as follows.
+
+```json
+{
+  "workspace": "default:field",
+  "parent_id": "default:default:field:dispatch",
+  "slug": "shift-handover",
+  "kind": "project",
+  "name": "Shift handover"
+}
+```
+
+The response includes the stored `parent_id` and `node_type_id`.
+You can supply an active `node_type_id` from that workspace to use its own vocabulary.
+Without one, the Engine looks up the kind and creates a missing standard definition only if needed.
+A parent from another workspace, a cycle or an unavailable type returns HTTP 422 and leaves the node unchanged.
+Run `GET /api/hierarchy/audit` to check the tenant before and after a repair.
+
 `POST /api/data-steward/nodes/repair-types` gives the active nodes of the caller's tenant the node type their kind names (`org` and `unit` stand for `entity` and `department`), where a node has none or one that is not an active type of its own workspace.
 It answers `{"updated_nodes": n}`.
+The count includes links restored by adding a missing standard definition.
+The repair leaves a locally archived definition archived and skips a kind it cannot resolve.
+Check the remaining issues before deciding how to map them.
 
 `POST /api/data-steward/hierarchy/repair-deterministic` moves workspaces to another organization and gives nodes another kind, as a mapping the caller supplies in the request.
 The Engine knows no names, so there is nothing to run without a mapping (`422 mapping_required`):

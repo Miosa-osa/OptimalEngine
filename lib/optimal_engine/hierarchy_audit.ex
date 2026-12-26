@@ -57,14 +57,23 @@ defmodule OptimalEngine.HierarchyAudit do
   defp node_parents(tenant_id) do
     query_issues(
       """
-      SELECT n.id, n.parent_id, 'missing_parent'
-      FROM nodes n JOIN workspaces w ON w.id=n.workspace_id AND w.status='active'
-      LEFT JOIN nodes p ON p.id=n.parent_id
-      WHERE n.tenant_id=?1 AND n.lifecycle_state='active' AND n.parent_id IS NOT NULL AND p.id IS NULL
+      WITH RECURSIVE active_nodes AS (
+        SELECT n.id, n.parent_id, n.workspace_id FROM nodes n
+        JOIN workspaces w ON w.id=n.workspace_id AND w.tenant_id=n.tenant_id
+        WHERE n.tenant_id=?1 AND w.status='active' AND n.lifecycle_state='active'
+          AND n.parent_id IS NOT NULL
+      ), lineage(origin, ancestor, workspace_id) AS (
+        SELECT id, parent_id, workspace_id FROM active_nodes
+        UNION
+        SELECT l.origin, p.parent_id, l.workspace_id FROM lineage l
+        JOIN nodes p ON p.id=l.ancestor AND p.tenant_id=?1 AND p.workspace_id=l.workspace_id
+        WHERE p.parent_id IS NOT NULL
+      )
+      SELECT n.id, n.parent_id, 'missing_parent' FROM active_nodes n
+      LEFT JOIN nodes p ON p.id=n.parent_id WHERE p.id IS NULL
       UNION ALL
-      SELECT n.id, n.parent_id, 'self_parent'
-      FROM nodes n JOIN workspaces w ON w.id=n.workspace_id AND w.status='active'
-      WHERE n.tenant_id=?1 AND n.lifecycle_state='active' AND n.id=n.parent_id
+      SELECT n.id, n.parent_id, CASE WHEN n.id=n.parent_id THEN 'self_parent' ELSE 'parent_cycle' END
+      FROM active_nodes n JOIN lineage l ON l.origin=n.id AND l.ancestor=n.id
       """,
       [tenant_id]
     )
@@ -74,12 +83,13 @@ defmodule OptimalEngine.HierarchyAudit do
     query_issues(
       """
       SELECT n.id, n.workspace_id, 'missing_workspace'
-      FROM nodes n LEFT JOIN workspaces w ON w.id=n.workspace_id
+      FROM nodes n LEFT JOIN workspaces w ON w.id=n.workspace_id AND w.tenant_id=n.tenant_id
       WHERE n.tenant_id=?1 AND n.lifecycle_state='active' AND w.id IS NULL
       UNION ALL
       SELECT n.id, n.parent_id, 'cross_workspace_parent'
       FROM nodes n JOIN nodes p ON p.id=n.parent_id
-      WHERE n.tenant_id=?1 AND n.lifecycle_state='active' AND p.workspace_id != n.workspace_id
+      WHERE n.tenant_id=?1 AND n.lifecycle_state='active'
+        AND (p.workspace_id != n.workspace_id OR p.tenant_id != n.tenant_id)
       """,
       [tenant_id]
     )
@@ -89,8 +99,8 @@ defmodule OptimalEngine.HierarchyAudit do
     query_issues(
       """
       SELECT n.id, COALESCE(n.node_type_id, n.kind), 'missing_or_cross_workspace_node_type'
-      FROM nodes n JOIN workspaces w ON w.id=n.workspace_id AND w.status='active'
-      LEFT JOIN node_types t ON t.id=n.node_type_id
+      FROM nodes n JOIN workspaces w ON w.id=n.workspace_id AND w.tenant_id=n.tenant_id AND w.status='active'
+      LEFT JOIN node_types t ON t.id=n.node_type_id AND t.tenant_id=n.tenant_id
       WHERE n.tenant_id=?1 AND n.lifecycle_state='active'
         AND (t.id IS NULL OR t.workspace_id != n.workspace_id OR t.lifecycle_state != 'active')
       """,
@@ -103,10 +113,10 @@ defmodule OptimalEngine.HierarchyAudit do
       """
       SELECT r.id, r.workspace_id, 'relationship_endpoint_scope_mismatch'
       FROM node_relationships r
-      JOIN nodes s ON s.id=r.source_node_id
-      JOIN nodes t ON t.id=r.target_node_id
+      LEFT JOIN nodes s ON s.id=r.source_node_id AND s.tenant_id=r.tenant_id AND s.workspace_id=r.workspace_id
+      LEFT JOIN nodes t ON t.id=r.target_node_id AND t.tenant_id=r.tenant_id AND t.workspace_id=r.workspace_id
       WHERE r.tenant_id=?1 AND r.lifecycle_state='active'
-        AND (s.workspace_id != r.workspace_id OR t.workspace_id != r.workspace_id)
+        AND (s.id IS NULL OR t.id IS NULL)
       """,
       [tenant_id]
     )

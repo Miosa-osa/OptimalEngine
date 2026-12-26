@@ -9,6 +9,7 @@ defmodule OptimalEngine.DataSteward do
   alias OptimalEngine.Authority.{Evidence, WorkspaceRekeys}
 
   alias OptimalEngine.DataSteward.{BareRelabel, HierarchyRepair}
+  alias OptimalEngine.Topology.NodeType
 
   alias OptimalEngine.{
     ContextHealth,
@@ -1044,45 +1045,56 @@ defmodule OptimalEngine.DataSteward do
     end
   end
 
+  @untyped """
+  nodes.lifecycle_state='active'
+  AND NOT EXISTS (
+    SELECT 1 FROM node_types t WHERE t.id=nodes.node_type_id
+      AND t.workspace_id=nodes.workspace_id AND t.tenant_id=nodes.tenant_id
+      AND t.lifecycle_state='active'
+  )
+  """
+
   @doc """
-  Gives the nodes of the tenant's active workspaces the node type their kind
-  names, where they have none or a type that is not an active one of their own
-  workspace. Options: `:actor_id`, `:tenant_id` (both required). Only the
-  tenant's nodes change. Returns `{:ok, updated_nodes}`.
+  Repair active nodes with a missing or invalid type in the caller's tenant.
+  Restore missing built-ins only when in use. Archived and unknown types
+  stay visible in the audit for a human decision.
   """
   def repair_node_types(opts) do
-    actor_id = Keyword.fetch!(opts, :actor_id)
-    tenant_id = Keyword.fetch!(opts, :tenant_id)
+    actor = Keyword.fetch!(opts, :actor_id)
+    tenant = Keyword.fetch!(opts, :tenant_id)
 
     Store.transaction(fn txn ->
-      Store.txn_execute(
-        txn,
-        """
-        UPDATE nodes
-        SET node_type_id = (
-              SELECT t.id FROM node_types t
-              WHERE t.workspace_id=nodes.workspace_id AND t.tenant_id=?2
-                AND t.slug=CASE nodes.kind WHEN 'org' THEN 'entity' WHEN 'unit' THEN 'department' ELSE nodes.kind END
-                AND t.lifecycle_state='active' LIMIT 1
-            ),
-            updated_at = datetime('now'),
-            metadata = json_set(COALESCE(metadata,'{}'), '$.hierarchy_repaired_by', ?1)
-        WHERE tenant_id=?2 AND lifecycle_state='active'
-          AND workspace_id IN (SELECT id FROM workspaces WHERE tenant_id=?2 AND status='active')
-          AND EXISTS (
-            SELECT 1 FROM node_types t
-            WHERE t.workspace_id=nodes.workspace_id AND t.tenant_id=?2
-              AND t.slug=CASE nodes.kind WHEN 'org' THEN 'entity' WHEN 'unit' THEN 'department' ELSE nodes.kind END
-              AND t.lifecycle_state='active'
-          )
-          AND (node_type_id IS NULL OR NOT EXISTS (
-            SELECT 1 FROM node_types current
-            WHERE current.id=nodes.node_type_id AND current.workspace_id=nodes.workspace_id
-              AND current.lifecycle_state='active'
-          ))
-        """,
-        [actor_id, tenant_id]
-      )
+      # Capture the affected IDs first. Inserting a missing type can
+      # immediately make an existing pointer valid, before the UPDATE.
+      with {:ok, candidates} <-
+             Store.txn_query(
+               txn,
+               """
+               SELECT nodes.workspace_id, nodes.kind, nodes.id FROM nodes
+               JOIN workspaces w ON w.id=nodes.workspace_id AND w.tenant_id=nodes.tenant_id
+               WHERE nodes.tenant_id=?1 AND w.status='active' AND #{@untyped}
+               """,
+               [tenant]
+             ) do
+        Enum.reduce_while(candidates, {:ok, 0}, fn [workspace, kind, node], {:ok, count} = acc ->
+          with {:ok, id} <- NodeType.resolve(txn, tenant, workspace, kind),
+               {:ok, changed} <-
+                 Store.txn_execute(
+                   txn,
+                   """
+                   UPDATE nodes SET node_type_id=?1, updated_at=datetime('now'),
+                     metadata=json_set(COALESCE(metadata,'{}'), '$.hierarchy_repaired_by', ?2)
+                   WHERE tenant_id=?3 AND workspace_id=?4 AND id=?5 AND lifecycle_state='active'
+                   """,
+                   [id, actor, tenant, workspace, node]
+                 ) do
+            {:cont, {:ok, count + changed}}
+          else
+            {:error, :unavailable_node_type} -> {:cont, acc}
+            error -> {:halt, error}
+          end
+        end)
+      end
     end)
   end
 
