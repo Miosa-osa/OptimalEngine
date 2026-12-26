@@ -31,6 +31,42 @@ defmodule OptimalEngine.Storage.OpenBaoAdapterTest do
     System.put_env("OPTIMAL_OPENBAO_TOKEN", token || stub.token)
   end
 
+  test "the first KV write waits for a fresh mount and never retries a version conflict" do
+    {:ok, stub} = OpenBaoStub.start(mount: nil, kv_upgrades: 1)
+    on_exit(fn -> OpenBaoStub.stop(stub) end)
+    point_at(stub)
+
+    data = %{"value" => "one"}
+    assert {:ok, 1} = OpenBao.kv_write_version("test", data, cas: 0)
+    assert {:error, :openbao_cas_mismatch} = OpenBao.kv_write_version("test", data, cas: 0)
+    assert {:ok, ^data, 1} = OpenBao.kv_read_version("test")
+
+    write = {"POST", "/v1/secret/data/test"}
+    mount = {"POST", "/v1/sys/mounts/secret"}
+
+    assert [^write, ^mount, ^write, ^write, ^write, {"GET", _}] = OpenBaoStub.requests(stub)
+  end
+
+  test "a concurrent initializer can finish setting up the same mount" do
+    {:ok, stub} = OpenBaoStub.start(mount: nil, mount_enable: :raced, kv_upgrades: 1)
+    on_exit(fn -> OpenBaoStub.stop(stub) end)
+    point_at(stub)
+
+    assert {:ok, 1} = OpenBao.kv_write_version("test", %{"value" => "one"}, cas: 0)
+    assert Enum.count(OpenBaoStub.requests(stub), &(&1 == {"POST", "/v1/sys/mounts/secret"})) == 1
+  end
+
+  test "an existing mount has a bounded wait and is never enabled again" do
+    {:ok, stub} = OpenBaoStub.start(kv_upgrades: 2)
+    on_exit(fn -> OpenBaoStub.stop(stub) end)
+    point_at(stub)
+
+    assert {:error, {:openbao_status, 400}} = OpenBao.kv_write("test", %{}, mount_retries: 1)
+
+    assert [{"POST", "/v1/secret/data/test"}, {"POST", "/v1/secret/data/test"}] =
+             OpenBaoStub.requests(stub)
+  end
+
   test "openbao is an implemented provider, not adapter_missing" do
     assert {:ok, provider} = Providers.get("openbao")
     assert provider.adapter_implemented

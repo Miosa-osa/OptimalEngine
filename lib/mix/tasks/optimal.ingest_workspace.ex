@@ -23,7 +23,7 @@ defmodule Mix.Tasks.Optimal.IngestWorkspace do
        into the `entities` table.
     5. Writes an `ingest` event to the audit log.
 
-  Wiki pages under `.wiki/` are written via `Wiki.put/1` as projection pages.
+  Wiki pages under `.wiki/` are written in the same transaction as projection pages.
   They are useful for browsing, but they are not canonical truth unless their
   contents re-enter the engine as source-backed Claims/Facts.
 
@@ -37,295 +37,264 @@ defmodule Mix.Tasks.Optimal.IngestWorkspace do
 
   use Mix.Task
 
-  alias OptimalEngine.Store
-  alias OptimalEngine.Wiki
+  alias Mix.Optimal.WorkspaceImport, as: Import
+  alias OptimalEngine.Topology.Node
   alias OptimalEngine.Wiki.Page
+
+  @kinds Enum.map(Node.kinds(), &Atom.to_string/1)
 
   @impl Mix.Task
   def run(args) do
-    Mix.Task.run("app.start")
-
-    {parsed, rest, _} =
-      OptionParser.parse(args,
-        strict: [tenant: :string, workspace: :string, reset: :boolean]
-      )
+    {opts, rest} =
+      OptionParser.parse!(args, strict: [tenant: :string, workspace: :string, reset: :boolean])
 
     root =
       case rest do
-        [r | _] ->
-          Path.expand(r)
+        [dir] ->
+          Path.expand(dir)
 
-        [] ->
+        _ ->
           Mix.raise(
             "Usage: mix optimal.ingest_workspace <path> [--tenant id] [--workspace id] [--reset]"
           )
       end
 
     unless File.dir?(root), do: Mix.raise("Not a directory: #{root}")
+    dirs = entries(Path.join(root, "nodes")) |> Enum.filter(&File.dir?/1)
+    nodes = Enum.map(dirs, &read_node/1)
 
-    tenant = Keyword.get(parsed, :tenant, "default")
-    workspace_id = Keyword.get(parsed, :workspace, "default")
-    reset? = Keyword.get(parsed, :reset, false)
+    files =
+      for dir <- dirs, path <- markdown_files(Path.join(dir, "signals")) do
+        {fm, body} = read_markdown(path)
+        {path, fm["node"] || Path.basename(dir), fm, body}
+      end
 
-    if reset?, do: wipe_workspace_rows(tenant, workspace_id)
+    pages =
+      for path <- markdown_files(Path.join(root, ".wiki")),
+          Path.basename(path) != "SCHEMA.md",
+          do: read_page(path)
 
-    stats = %{
-      nodes: 0,
-      signals: 0,
-      wiki_pages: 0,
-      entities: 0,
-      skipped: 0
-    }
+    if nodes == [] and pages == [], do: Mix.raise("No nodes or wiki pages in #{root}")
 
-    stats =
-      stats
-      |> ingest_nodes(root, tenant, workspace_id)
-      |> ingest_signals(root, tenant, workspace_id)
-      |> ingest_wiki(root, tenant, workspace_id)
+    Mix.Task.run("app.start")
+
+    {scope, entities} =
+      Import.run!(opts, "workspace-ingest", nodes, pages, fn db ->
+        {ids, count} =
+          Enum.map_reduce(files, 0, fn file, count ->
+            {id, n} = save_signal(db, file)
+            {id, n + count}
+          end)
+
+        {count, ids}
+      end)
 
     IO.puts("""
 
     Workspace ingested.
       root:        #{root}
-      tenant:      #{tenant}
-      workspace:   #{workspace_id}
-      nodes:       #{stats.nodes}
-      signals:     #{stats.signals}
-      entities:    #{stats.entities}
-      wiki pages:  #{stats.wiki_pages}
-      skipped:     #{stats.skipped}
-
-    Try:
-      mix optimal.rag "customer portal pricing" --trace
-      mix optimal.search "platform"
-      mix optimal.wiki list
+      tenant:      #{scope.tenant}
+      workspace:   #{scope.workspace}
+      nodes:       #{length(nodes)}
+      signals:     #{length(files)}
+      entities:    #{entities}
+      wiki pages:  #{length(pages)}
     """)
   end
 
-  # ─── nodes ──────────────────────────────────────────────────────────────
+  defp entries(path) do
+    case File.ls(path) do
+      {:ok, names} -> Enum.sort(names) |> Enum.map(&Path.join(path, &1))
+      {:error, :enoent} -> []
+      {:error, reason} -> Mix.raise("Cannot read #{path}: #{:file.format_error(reason)}")
+    end
+  end
 
-  defp ingest_nodes(stats, root, tenant, workspace_id) do
-    nodes_dir = Path.join(root, "nodes")
-    if not File.dir?(nodes_dir), do: Map.update!(stats, :skipped, &(&1 + 1))
+  defp markdown_files(dir) do
+    Enum.filter(entries(dir), &(Path.extname(&1) == ".md" and File.regular?(&1)))
+  end
 
-    node_dirs =
-      if File.dir?(nodes_dir),
-        do: nodes_dir |> File.ls!() |> Enum.filter(&File.dir?(Path.join(nodes_dir, &1))),
-        else: []
+  defp read_node(dir) do
+    slug = Path.basename(dir)
+    file = Path.join(dir, "context.md")
+    {fm, body} = if File.exists?(file), do: read_markdown(file), else: {%{}, ""}
+    name = fm["name"] || fm["title"] || markdown_heading(body) || slug
+    kind = fm["kind"] || markdown_identity(body, "Node type") || declared_type(fm["type"])
+    parent = fm["parent"] || markdown_identity(body, "Parent")
+    {slug, name, kind, parent, fm["style"] || "internal"}
+  end
 
-    Enum.reduce(node_dirs, stats, fn slug, acc ->
-      ctx_path = Path.join([nodes_dir, slug, "context.md"])
+  defp declared_type("operational"), do: "operation"
+  defp declared_type(kind) when kind in @kinds, do: kind
+  defp declared_type(_), do: "context"
 
-      {name, kind, style, parent_slug} =
-        case read_frontmatter(ctx_path) do
-          {:ok, fm, body} ->
-            {fm["name"] || fm["title"] || markdown_heading(body) || slug,
-             fm["kind"] || markdown_identity(body, "Node type") || "context",
-             fm["style"] || "internal", fm["parent"] || markdown_identity(body, "Parent")}
+  # Keep a legacy path-only ID only if it already identifies this exact scoped file.
+  defp signal_identity(db, path) do
+    basename = Path.basename(path, ".md")
+    legacy = "ws:#{String.slice(digest(path), 0, 12)}:#{basename}"
+    scoped = "ws:#{digest(Jason.encode!([db.tenant, db.workspace, path]))}:#{basename}"
 
-          _ ->
-            {slug, "node", "internal", nil}
-        end
+    case Import.query!(
+           db,
+           """
+           SELECT id, metadata FROM contexts WHERE tenant_id=?1 AND workspace_id=?2 AND id IN (?3, ?4) AND path=?5
+             AND json_extract(metadata, '$.tag')='workspace-ingest'
+           """,
+           [legacy, scoped, path]
+         ) do
+      [[id, metadata]] -> {id, Jason.decode!(metadata)}
+      [] -> {scoped, %{"tag" => db.tag}}
+      _ -> Mix.raise("Ambiguous signal identity for #{path}")
+    end
+  end
 
-      id = "#{tenant}:#{workspace_id}:#{slug}"
-      parent_id = if parent_slug, do: "#{tenant}:#{workspace_id}:#{parent_slug}", else: nil
+  defp digest(raw), do: :crypto.hash(:sha256, raw) |> Base.encode16(case: :lower)
 
-      Store.raw_query(
+  defp save_signal(db, {path, node, fm, body}) do
+    {id, metadata} = signal_identity(db, path)
+    uri = "optimal://nodes/#{node}/signals/#{Path.basename(path)}"
+    {summary, overview} = derive_tiers(body)
+
+    changed =
+      Import.execute!(
+        db,
         """
-        INSERT INTO nodes (id, tenant_id, slug, name, kind, parent_id, path, style, workspace_id, metadata)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?3, ?7, ?8, '{"tag":"workspace-ingest"}')
+        INSERT INTO contexts (
+          tenant_id, workspace_id, id, uri, type, path, title, l0_abstract, l1_overview,
+          content, genre, mode, signal_type, format, structure, node,
+          sn_ratio, entities, created_at, modified_at, metadata
+        )
+        VALUES (?1, ?2, ?3, ?4, 'signal', ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+          'inform', 'markdown', 'prose', ?12, ?13, '[]',
+          COALESCE(?14, datetime('now')), datetime('now'), '{"tag":"workspace-ingest"}')
         ON CONFLICT(id) DO UPDATE SET
-          name = excluded.name,
-          kind = excluded.kind,
-          parent_id = excluded.parent_id,
-          style = excluded.style,
-          workspace_id = excluded.workspace_id
+          content=excluded.content, title=excluded.title, l0_abstract=excluded.l0_abstract,
+          l1_overview=excluded.l1_overview, node=excluded.node, genre=excluded.genre,
+          mode=excluded.mode, sn_ratio=excluded.sn_ratio, modified_at=datetime('now')
+        WHERE contexts.tenant_id=excluded.tenant_id AND contexts.workspace_id=excluded.workspace_id
+          AND contexts.path=excluded.path AND json_extract(contexts.metadata,'$.tag')='workspace-ingest'
         """,
-        [id, tenant, slug, name, kind, parent_id, style, workspace_id]
+        [
+          id,
+          uri,
+          path,
+          fm["title"] || Path.basename(path, ".md"),
+          summary,
+          overview,
+          body,
+          fm["genre"] || "note",
+          fm["mode"] || "linguistic",
+          node,
+          to_float(fm["sn_ratio"]) || 0.6,
+          fm["authored_at"]
+        ]
       )
 
-      Map.update!(acc, :nodes, &(&1 + 1))
-    end)
+    if changed != 1, do: Mix.raise("Signal belongs to another source")
+
+    count = replace_entities(db, id, fm["entities"] || [], metadata)
+
+    Import.execute!(
+      db,
+      """
+      INSERT INTO events (tenant_id, workspace_id, principal, kind, target_uri, metadata)
+      VALUES (?1, ?2, 'system:workspace-ingest', 'ingest', ?3, '{"source":"workspace"}')
+      """,
+      [uri]
+    )
+
+    {id, count}
   end
 
-  # ─── signals ────────────────────────────────────────────────────────────
+  defp replace_entities(db, id, entities, metadata) when is_list(entities) do
+    declared = Enum.map(entities, &extract_entity/1) |> Map.new()
+    previous = Map.get(metadata, "imported_entities", %{})
 
-  defp ingest_signals(stats, root, tenant, workspace_id) do
-    signal_files =
-      Path.wildcard(Path.join([root, "nodes", "*", "signals", "*.md"]))
+    for {name, type} <- previous, declared[name] != type do
+      Import.execute!(
+        db,
+        """
+        DELETE FROM entities WHERE tenant_id=?1 AND workspace_id=?2
+          AND context_id=?3 AND name=?4 AND type=?5
+        """,
+        [id, name, type]
+      )
+    end
 
-    Enum.reduce(signal_files, stats, fn path, acc ->
-      case read_frontmatter(path) do
-        {:ok, fm, body} ->
-          rel = Path.relative_to(path, root)
+    # Only remove links this importer actually inserted. A name that
+    # matched a pre-existing manual link stays under its original owner.
+    owned =
+      Map.filter(declared, fn {name, type} ->
+        inserted =
+          Import.execute!(
+            db,
+            """
+            INSERT INTO entities (tenant_id, workspace_id, context_id, name, type)
+            VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(context_id, name) DO NOTHING
+            """,
+            [id, name, type]
+          )
 
-          node_slug =
-            fm["node"] ||
-              case Path.split(rel) do
-                ["nodes", slug | _] -> slug
-                _ -> "inbox"
-              end
+        inserted == 1 or previous[name] == type
+      end)
 
-          path_hash =
-            :crypto.hash(:sha256, path)
-            |> Base.encode16(case: :lower)
-            |> String.slice(0, 12)
+    if owned != previous do
+      Import.execute!(
+        db,
+        """
+        UPDATE contexts SET metadata=?4 WHERE tenant_id=?1 AND workspace_id=?2 AND id=?3
+        """,
+        [id, Jason.encode!(Map.put(metadata, "imported_entities", owned))]
+      )
+    end
 
-          sig_id = "ws:" <> path_hash <> ":" <> Path.basename(path, ".md")
-
-          uri = "optimal://nodes/#{node_slug}/signals/#{Path.basename(path)}"
-
-          {summary, overview} = derive_tiers(body)
-
-          case Store.raw_query(
-                 """
-                 INSERT INTO contexts (
-                   id, tenant_id, uri, type, path, title, l0_abstract, l1_overview,
-                   content, genre, mode, signal_type, format, structure, node,
-                   sn_ratio, entities, created_at, modified_at, workspace_id, metadata
-                 )
-                 VALUES (?1, ?2, ?3, 'signal', ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-                         'inform', 'markdown', 'prose', ?11, ?12, '[]',
-                         COALESCE(?13, datetime('now')), datetime('now'), ?14,
-                         '{"tag":"workspace-ingest"}')
-                 ON CONFLICT(id) DO UPDATE SET
-                   content = excluded.content,
-                   title = excluded.title,
-                   workspace_id = excluded.workspace_id,
-                   modified_at = datetime('now')
-                 """,
-                 [
-                   sig_id,
-                   tenant,
-                   uri,
-                   path,
-                   fm["title"] || Path.basename(path, ".md"),
-                   summary,
-                   overview,
-                   body,
-                   fm["genre"] || "note",
-                   fm["mode"] || "linguistic",
-                   node_slug,
-                   to_float(fm["sn_ratio"]) || 0.6,
-                   fm["authored_at"],
-                   workspace_id
-                 ]
-               ) do
-            {:ok, _} ->
-              # Entities from frontmatter
-              entity_count =
-                ingest_entities(sig_id, fm["entities"] || [], workspace_id)
-
-              # Audit event
-              Store.raw_query(
-                """
-                INSERT INTO events (tenant_id, principal, kind, target_uri, workspace_id, metadata)
-                VALUES (?1, 'system:workspace-ingest', 'ingest', ?2, ?3,
-                        '{"source":"workspace"}')
-                """,
-                [tenant, uri, workspace_id]
-              )
-
-              acc
-              |> Map.update!(:signals, &(&1 + 1))
-              |> Map.update!(:entities, &(&1 + entity_count))
-
-            _ ->
-              Map.update!(acc, :skipped, &(&1 + 1))
-          end
-
-        _ ->
-          IO.puts("  skip (bad frontmatter): #{path}")
-          Map.update!(acc, :skipped, &(&1 + 1))
-      end
-    end)
+    map_size(owned)
   end
 
-  defp ingest_entities(signal_id, entities, workspace_id) when is_list(entities) do
-    Enum.reduce(entities, 0, fn e, acc ->
-      {name, type} = extract_entity(e)
+  defp replace_entities(_, id, _, _), do: Mix.raise("Expected a list of entities in #{id}")
 
-      if is_binary(name) and name != "" do
-        Store.raw_query(
-          "INSERT OR IGNORE INTO entities (context_id, name, type, workspace_id) VALUES (?1, ?2, ?3, ?4)",
-          [signal_id, name, type || "concept", workspace_id]
-        )
-
-        acc + 1
-      else
-        acc
-      end
-    end)
+  defp extract_entity(%{"name" => n} = entity) when is_binary(n) and n != "" do
+    case entity["type"] || "concept" do
+      type when is_binary(type) and type != "" -> {n, type}
+      _ -> Mix.raise("Invalid entity type")
+    end
   end
 
-  defp ingest_entities(_, _, _), do: 0
+  defp extract_entity(n) when is_binary(n) and n != "", do: {n, "concept"}
+  defp extract_entity(_), do: Mix.raise("Invalid entity declaration")
 
-  defp extract_entity(%{"name" => n, "type" => t}), do: {n, t}
-  defp extract_entity(%{"name" => n}), do: {n, "concept"}
-  defp extract_entity(n) when is_binary(n), do: {n, "concept"}
-  defp extract_entity(_), do: {nil, nil}
+  defp read_page(path) do
+    {fm, body} = read_markdown(path)
 
-  # ─── wiki ───────────────────────────────────────────────────────────────
+    %Page{
+      slug: fm["slug"] || Path.basename(path, ".md"),
+      audience: fm["audience"] || "default",
+      version: to_int(fm["version"]) || 1,
+      frontmatter: fm,
+      body: body,
+      last_curated: fm["last_curated"] || DateTime.to_iso8601(DateTime.utc_now()),
+      curated_by: fm["curated_by"] || "workspace-ingest"
+    }
+  end
 
-  defp ingest_wiki(stats, root, tenant, workspace_id) do
-    wiki_files = Path.wildcard(Path.join([root, ".wiki", "*.md"]))
-
-    Enum.reduce(wiki_files, stats, fn path, acc ->
-      base = Path.basename(path, ".md")
-      # SCHEMA.md is governance, not a wiki page.
-      if base == "SCHEMA" do
-        acc
-      else
-        case read_frontmatter(path) do
-          {:ok, fm, body} ->
-            page = %Page{
-              tenant_id: tenant,
-              workspace_id: workspace_id,
-              slug: fm["slug"] || base,
-              audience: fm["audience"] || "default",
-              version: to_int(fm["version"]) || 1,
-              frontmatter: fm,
-              body: body,
-              last_curated: fm["last_curated"] || DateTime.utc_now() |> DateTime.to_iso8601(),
-              curated_by: fm["curated_by"] || "workspace-ingest"
-            }
-
-            case Wiki.put(page) do
-              :ok -> Map.update!(acc, :wiki_pages, &(&1 + 1))
-              _ -> Map.update!(acc, :skipped, &(&1 + 1))
+  defp read_markdown(path) do
+    case File.read!(path) |> String.replace("\r\n", "\n") do
+      "---\n" <> rest ->
+        case String.split(rest, "\n---\n", parts: 2) do
+          [yaml, body] ->
+            case YamlElixir.read_from_string(yaml) do
+              {:ok, fm} when is_map(fm) -> {fm, String.trim_leading(body)}
+              _ -> Mix.raise("Invalid frontmatter in #{path}")
             end
 
           _ ->
-            Map.update!(acc, :skipped, &(&1 + 1))
-        end
-      end
-    end)
-  end
-
-  # ─── helpers ────────────────────────────────────────────────────────────
-
-  # Split `--- yaml --- body` and hand the yaml to :yaml_elixir.
-  defp read_frontmatter(path) do
-    case File.read(path) do
-      {:ok, raw} -> parse_frontmatter(raw)
-      _ -> :error
-    end
-  end
-
-  defp parse_frontmatter("---\n" <> rest) do
-    case String.split(rest, "\n---\n", parts: 2) do
-      [yaml, body] ->
-        case YamlElixir.read_from_string(yaml) do
-          {:ok, fm} when is_map(fm) -> {:ok, fm, String.trim_leading(body)}
-          _ -> {:ok, %{}, String.trim_leading(body)}
+            Mix.raise("Unterminated frontmatter in #{path}")
         end
 
-      _ ->
-        {:ok, %{}, rest}
+      body ->
+        {%{}, body}
     end
   end
-
-  defp parse_frontmatter(body), do: {:ok, %{}, body}
 
   # The decomposer eventually produces proper L0 / L1 from the parsed
   # markdown; for ingest we just grab the first "## Summary" block for
@@ -378,27 +347,5 @@ defmodule Mix.Tasks.Optimal.IngestWorkspace do
       {n, _} -> n
       _ -> nil
     end
-  end
-
-  defp wipe_workspace_rows(tenant, workspace_id) do
-    Store.raw_query(
-      "DELETE FROM contexts WHERE tenant_id = ?1 AND workspace_id = ?2 AND id LIKE 'ws:%'",
-      [tenant, workspace_id]
-    )
-
-    Store.raw_query(
-      "DELETE FROM entities WHERE context_id LIKE 'ws:%'",
-      []
-    )
-
-    Store.raw_query(
-      "DELETE FROM nodes WHERE tenant_id = ?1 AND workspace_id = ?2 AND json_extract(metadata, '$.tag') = 'workspace-ingest'",
-      [tenant, workspace_id]
-    )
-
-    Store.raw_query(
-      "DELETE FROM events WHERE tenant_id = ?1 AND workspace_id = ?2 AND principal = 'system:workspace-ingest'",
-      [tenant, workspace_id]
-    )
   end
 end

@@ -4,7 +4,7 @@
 #
 # It needs no account, no other product, and no network service: one Engine,
 # one minted key, the topology round trip, one workspace, one stored source,
-# one search, and one cited assembly.
+# one search, a reopened citation, and an assembly scoped to the same workspace.
 #
 # Usage: scripts/proof-engine-only.sh
 # Exit: 0 only when every step passed and the whole run stayed under 15 minutes.
@@ -68,9 +68,7 @@ export OPTIMAL_ENGINE_URL="$url"
 export OPTIMAL_ENGINE_API_KEY="$key"
 cli=apps/cli/optimal
 
-# On a store that has no workspace yet the export is the import document and
-# nothing else. This runs before the quickstart creates its workspace, whose
-# compatibility organization would otherwise appear in the export.
+# Compare the imported topology before adding the quickstart workspace.
 echo "== step 4: topology round trip"
 cat >"$DATA/org.json" <<'JSON'
 {
@@ -138,24 +136,46 @@ sys.exit(1)
 PY
 
 echo "== step 5: a workspace"
-"$cli" api POST /api/workspaces '{"slug":"personal","name":"Personal Brain"}' >/dev/null ||
+workspace=$("$cli" api POST /api/workspaces '{"slug":"personal","name":"Personal Brain"}' --field id) ||
   fail "creating the workspace"
+case "$workspace" in ''|null) fail "workspace creation returned no ID" ;; esac
 
 echo "== step 6: store a source"
-"$cli" capture "Renewal call with the supplier moved to the 14th; the contract review is still open." \
-  personal --title "Supplier renewal call" >/dev/null || fail "capturing the source"
+note="Renewal call with the supplier moved to the 14th; the contract review is still open."
+signal=$("$cli" capture "$note" "$workspace" --title "Supplier renewal call" --field signal_id) ||
+  fail "capturing the source"
+case "$signal" in ''|null) fail "capture returned no signal ID" ;; esac
 
 echo "== step 7: retrieve with citations"
-"$cli" search "supplier renewal" personal >/dev/null || fail "searching"
-"$cli" assemble "supplier renewal" personal >/dev/null || fail "assembling context"
+"$cli" search "supplier renewal" "$workspace" --mode lexical >"$DATA/search.json" || fail "searching"
+"$cli" ask "what is open with the supplier?" "$workspace" >"$DATA/answer.json" || fail "asking"
+uri=$(python3 - "$DATA" "$signal" <<'PY'
+import json, pathlib, sys
+
+data = pathlib.Path(sys.argv[1])
+rows = json.loads((data / "search.json").read_text())["results"]
+sources = json.loads((data / "answer.json").read_text())["envelope"]["sources"]
+for row in rows:
+    uri = row.get("uri") or ""
+    if row["id"] == sys.argv[2] and uri.startswith("optimal://") and uri in sources:
+        print(uri)
+        break
+else:
+    sys.exit("No citation points to the captured signal")
+PY
+) || fail "matching the search result to the answer citation"
+reopened=$("$cli" read "$uri" "$workspace" --tier full --field text) || fail "opening the citation"
+[ "$reopened" = "$note" ] || fail "the citation returned different source text"
+assembled=$("$cli" assemble "supplier renewal" "$workspace" --field workspace_id) || fail "assembling context"
+[ "$assembled" = "$workspace" ] || fail "the assembly returned a different workspace"
+echo "CITATION_MATCH=true"
 "$cli" version >/dev/null || fail "version"
 
 echo "== step 8: authority requests (what the console proxies)"
 code=$(curl -s -o "$DATA/authority.json" -w "%{http_code}" \
   -H "Authorization: Bearer $key" "$url/api/authority/requests?status=pending")
 echo "AUTHORITY_STATUS=$code"
-head -c 300 "$DATA/authority.json" || true
-echo
+[ "$code" = 200 ] || fail "listing pending authority requests"
 
 elapsed=$(( $(date +%s) - started ))
 echo "QUICKSTART_SECONDS=$elapsed"

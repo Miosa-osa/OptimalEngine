@@ -78,3 +78,164 @@ The release and mix backfill boot the full application (HTTP listener, triple st
 - 2026-10-20: The PostgreSQL inventory (Storage.Postgres.unavailable/0) is checked both ways against the dialect: every refusal of Dialect.refusals/0 sits under a feature, and every name a feature lists is a refusal the dialect or the store makes.
 - 2026-10-21: A graph edge records one asserter (`graph_edges.asserted_by`), and an edge two writers assert is recorded as asserted by nobody in particular, so an importer retracts only edges it holds alone; the insert is an upsert whose update runs only when a recorded asserter differs, so a repeat assertion, and any assertion of an edge already nobody's (all of intake's), writes nothing and captures no sync change.
 - 2026-11-24: App data replicates as its change feed (`data_changes`), never as rows: the receiver replays each change through `AppData.Replication` into collections with tables of its own, checks the record against its schema and the change's base against its version, and records `version_conflict` or `schema_invalid` instead of writing; collection table names never travel, in sync or in a bundle, because they are interpolated into SQL.
+- 2026-12-25 - The governed library stores each accepted text, reference choice, approval, and event together by scoped project.
+  Section search is a projection that can be rebuilt without changing a citation.
+  A controlled release carries selected text and an independently verifiable fingerprint, while private history stays local.
+  Operators can use asynchronous backup status to wait for a large verified snapshot without retaining the initiating HTTP connection.
+- 2026-12-25 - Project grants for the governed library are explicit on local and authenticated Engines, even when older resources allow access without an ACL.
+  Multi-project questions reopen each reported citation under its own project grant and verify the exact section bytes.
+  The lifecycle benchmark separates the time to record a proposal, approve a revision and make its citation searchable.
+
+## Bounded SQLite readers for short library queries
+
+An isolated 25-owner workload showed SQLite repeatedly opening the schema while answering short reads.
+Two supervised read-only connections now start a new deferred transaction per checkout so permission checks and returned rows agree within a request.
+Long reads retain independent connections, and PostgreSQL retains its repeatable-read pool.
+Replay the burst and full workloads with `benchmarks/scripts/library_isolation_load.py` on disposable Engines before promotion.
+
+## Intake and review consistency
+
+Indexing, proposal review and enrollment must agree on the 1,024-section boundary, including the initial text before a heading.
+An oversized document is rejected during intake without consuming its request ID or leaving a proposal that cannot be approved.
+The SQL census checks fixture statements against a real PostgreSQL schema, so the snapshot test uses a unique, temporary row in a shared table and runs on both adapters.
+Run `benchmarks/scripts/library_vocabulary.py` to verify scoped aliases, pinned citations and retractions across all five origin values.
+
+## Scope and version history
+
+Two workspaces can each have a page called `workspace-tree` in the same tenant.
+Migration 97 includes workspace in the page key, so upgrade both ends before resuming sync.
+The upgrade repairs citations whose page and source chunk agree on the workspace and leaves ambiguous links in place.
+Use the migration fixture and the read gate tests when changing page keys, citation paths, history, or re-curation.
+A write with no read grant must never recover prior content by repeating it or promoting it to a page.
+
+## Imported source identity
+
+Importing identical content in two tenants with the same workspace name used to leave the second tenant without its own source package.
+Migration 98 adds tenant to the uniqueness rule and preserves existing source row IDs, dependent records, indexes and triggers.
+Re-import affected sources with the original files to recover missing evidence.
+The regression fixture checks this path with a second Notion import and verifies the source links in each tenant.
+
+## Finding a granted library
+
+A project grant can exist before its first capture, so project selection starts with the actor's grants.
+The picker, CLI and MCP client all call the same read-only endpoint.
+The workspace, visibility and key must still be checked when opening a project because permission can change after discovery.
+A project bound to an archived node must disappear from discovery for that library.
+
+## Snapshot verification
+
+SQLite can return a clean integrity check for a zero-byte file.
+An initialized Engine backup must contain data, and a failed step cannot certify a partially read result.
+The optional large import fixture can leave a database over a gigabyte in size for later tests.
+The asynchronous backup test must observe the terminal job response before deleting its directory.
+
+## Tenant embedding windows
+
+With the large import fixture present, an unrelated tenant's two-row window used to walk every imported chunk before discarding it.
+Migration 99 and the maintenance queries use (tenant_id, workspace_id, id) for tenant-scoped work, including the first workspace and the cursor after a pause.
+When both identifiers are supplied, they must match the chunk together.
+The globally scoped maintenance command can still walk all workspaces.
+
+## Subscription ownership and delivery
+
+For API subscriptions, the issuing key owns the feed.
+Two keys belonging to the same person can carry different grants.
+Creating a subscription requires both read and write access.
+Use the returned id for the event stream, pause, resume and delete requests, and supply the same workspace and key on each request.
+When rotating a key, recreate its subscriptions with the new key.
+Delivery checks the active key, workspace, reader grants and source citations before sending a real event.
+The test endpoint exercises delivery with a synthetic slug only.
+Legacy local subscriptions have no key owner, so keyed streams cannot attach to them.
+
+## Restore retries
+
+A second restore in the same second used to overwrite the first rollback file.
+Each restore now uses a distinct suffix for the archive and its matching SQLite sidecars.
+The offsite test checks the previous copy as well as the replacement after a second download.
+
+## Disposable verification stores
+
+Running the 100 MB import in the suite database made later backup duration depend on test order.
+The scale test and standalone store proof now use the same per-run directory and a separate schema when PostgreSQL is selected.
+Both wait for the child and remove their temporary data, including when a command exits with a failure.
+PostgreSQL cleanup starts its own driver when launched from a cold CLI.
+The ten-minute search and citation budget still starts at the import request.
+
+## Tenant embedding query plans
+
+The SQLite planner test uses EXPLAIN QUERY PLAN, a diagnostic that PostgreSQL rejects.
+The SQL census generator recorded the three new diagnostic statements for the workspace and tenant windows.
+A native PostgreSQL planner test now checks both predicates on the two indexed reads against data with competing tenants and workspaces.
+
+## API key usage during concurrent reads
+
+The key store records last use to the second.
+A burst of 600 authenticated reads used to update the same row 600 times.
+The verified row now avoids redundant tasks and a conditional write handles concurrent requests at the second boundary.
+A temporary PostgreSQL counter measured two updates during the repeat run.
+Each request still verifies the key and its revocation state.
+
+## Outage simulation
+
+A connecting socket could answer a PING after the test server went down.
+The acceptor checked availability and registered its handler in separate calls, leaving a window in which the outage missed the handler.
+Recording the handler and checking the mode now happen in the same call.
+The socket regression sends its request only after the simulated outage begins.
+
+## PostgreSQL deadline coverage
+
+The retry limit and time budget are independent.
+Short random delays can fit 25 conflicts inside 300 ms, as both a hosted test and a local replay showed.
+The deadline regression now allows the initial attempt and no room for a retry, then checks the public error and retry telemetry.
+The separate long-budget test still requires all 25 attempts.
+
+## Key activity under long imports
+
+One PostgreSQL 100 MB import made five background activity writes use up their retry budgets.
+The timestamp update now runs alone at READ COMMITTED and locks the matching row with a conditional update.
+The database rechecks revocation and the previous timestamp when a concurrent edit finishes.
+This transaction only records usage.
+It cannot grant a request or change the isolation level of the import.
+The same import completed with all sampled citations and no exhausted activity retries.
+A row contention regression waits for an actual blocked write and verifies the edit, timestamp and retry count.
+
+## Recovery tests on busy machines
+
+The scheduler test now finishes the boot install before removing its trigger and releases the writer after the blocked install returns.
+The injected timeout ends before the recovery probe.
+The installer test releases the held lock at the first wait, so archive verification time cannot preempt the check.
+
+## Quality snapshots
+
+A workspace score only counts as recorded after its snapshot insert succeeds.
+An insert failure returns an error for that workspace and the rest of the scheduled pass continues.
+The test suite runs the pass explicitly against both stores so its timer cannot race the tests that simulate an unavailable store.
+
+## Startup and text search
+
+The HTTP listener starts only after authentication has registered or rotated the configured key.
+The first authenticated request must succeed on a fresh store without a retry.
+A lexical search across all record types inherits lexical memory search unless the caller explicitly requests hybrid memory search.
+A request for matching text should still finish when the embedding service is offline.
+
+## Installed release checks
+
+Use the registered workspace ID from the creation response for the whole conformance run, including scoped reads, operating-loop writes and cleanup.
+A missing ID must never cause a write or archive against a guessed slug.
+Validate the pre-send report fields even on HTTP 200.
+An installed release can ship Mix modules without a running Mix application, so the checkout verifies the generated API reference and the installed checker reports that repository-only check as skipped.
+
+## First-run verification
+
+A new workspace returns a tenant-qualified ID, even when the operator supplies a short slug.
+The Engine-only proof uses that ID from creation through capture, answer, cited read and assembly.
+Read the full tier to compare source text after a summary has been generated.
+The Docker image starts the store before the operator mints a key through the running release.
+The probe uses a separate read-only key.
+Leave the runtime channel unset in the image so the compiled channel survives an ordinary container start.
+
+## Interactive retrieval under model load
+
+Optional intent expansion uses a 200 ms availability probe and an 800 ms generation deadline, capped by the configured model timeout.
+A slow response falls back to the original query so retrieval can proceed.
+A failed short probe must not suppress a longer check or a check against another host.

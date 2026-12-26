@@ -108,20 +108,25 @@ defmodule OptimalEngine.TestSupport.ValkeyStub do
   defp accept(listener, agent, password) do
     case :gen_tcp.accept(listener) do
       {:ok, socket} ->
-        if Agent.get(agent, & &1.mode) == :down do
-          :gen_tcp.close(socket)
-        else
-          pid =
-            spawn(fn ->
-              receive do
-                :go -> serve(socket, agent, password, is_nil(password), "")
-              end
-            end)
+        pid =
+          spawn(fn ->
+            receive do
+              :go -> serve(socket, agent, password, is_nil(password), "")
+              :close -> :gen_tcp.close(socket)
+            end
+          end)
 
-          :ok = :gen_tcp.controlling_process(socket, pid)
-          Agent.update(agent, &%{&1 | handlers: [pid | &1.handlers]})
-          send(pid, :go)
-        end
+        :ok = :gen_tcp.controlling_process(socket, pid)
+
+        # Register and check the mode together. A concurrent outage either
+        # closes this handler with the others or refuses it here.
+        action =
+          Agent.get_and_update(agent, fn
+            %{mode: :down} = state -> {:close, state}
+            state -> {:go, %{state | handlers: [pid | state.handlers]}}
+          end)
+
+        send(pid, action)
 
         accept(listener, agent, password)
 

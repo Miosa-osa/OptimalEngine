@@ -1,5 +1,5 @@
 defmodule OptimalEngine.DataQualityScheduler do
-  @moduledoc "Periodic, non-mutating data-quality drift detector."
+  @moduledoc "Records a quality snapshot for each active workspace without changing its source data."
 
   use GenServer
   require Logger
@@ -54,31 +54,38 @@ defmodule OptimalEngine.DataQualityScheduler do
 
   defp snapshot(tenant, workspace) do
     with {:ok, dashboard} <- DataSteward.dashboard(workspace, tenant_id: tenant),
-         {:ok, previous} <- previous_score(tenant, workspace) do
-      score = dashboard.context_health.score
-
-      regressions =
-        if is_number(previous) and score < previous, do: [%{from: previous, to: score}], else: []
-
-      Store.raw_execute(
-        "INSERT INTO data_quality_snapshots (id,tenant_id,workspace_id,health_score,health_status,dashboard,detected_regressions) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-        [
-          OptimalEngine.Store.Catalog.ordered_id("quality_"),
-          tenant,
-          workspace,
-          score,
-          dashboard.context_health.status,
-          Jason.encode!(dashboard),
-          Jason.encode!(regressions)
-        ]
-      )
-
+         {:ok, previous} <- previous_score(tenant, workspace),
+         score = dashboard.context_health.score,
+         regressions = regressions(previous, score),
+         :ok <- save_snapshot(dashboard, regressions) do
       %{workspace_id: workspace, score: score, regressions: regressions, ok: true}
     else
       {:error, reason} ->
         Logger.warning("[DataQualityScheduler] workspace=#{workspace} failed: #{inspect(reason)}")
         %{workspace_id: workspace, ok: false, error: inspect(reason)}
     end
+  end
+
+  defp regressions(from, to) when is_number(from) and to < from, do: [%{from: from, to: to}]
+  defp regressions(_, _), do: []
+
+  defp save_snapshot(dashboard, regressions) do
+    Store.raw_execute(
+      """
+      INSERT INTO data_quality_snapshots
+        (id, tenant_id, workspace_id, health_score, health_status, dashboard, detected_regressions)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+      """,
+      [
+        OptimalEngine.Store.Catalog.ordered_id("quality_"),
+        dashboard.tenant_id,
+        dashboard.workspace_id,
+        dashboard.context_health.score,
+        dashboard.context_health.status,
+        Jason.encode!(dashboard),
+        Jason.encode!(regressions)
+      ]
+    )
   end
 
   defp previous_score(tenant, workspace) do

@@ -20,8 +20,10 @@ defmodule OptimalEngine.Application do
     OptimalEngine.Sizing.boot_started()
     sweep_bundle_leftovers()
 
-    children =
-      base_children() ++ OptimalEngine.API.Endpoint.children()
+    # Start the store first, then finish key registration and rotation before
+    # Cowboy can accept the first request. A failed key must prevent startup.
+    auth = %{id: :bootstrap_auth, start: {__MODULE__, :bootstrap_auth, []}, restart: :temporary}
+    children = base_children() ++ [auth | OptimalEngine.API.Endpoint.children()]
 
     opts = [strategy: :one_for_one, name: OptimalEngine.Supervisor]
 
@@ -31,15 +33,18 @@ defmodule OptimalEngine.Application do
         OptimalEngine.Connectors.CredentialVault.warn_invalid_ids()
         Logger.info("[OptimalEngine] Supervision tree started (#{inspect(pid)})")
 
-        case OptimalEngine.Auth.Bootstrap.run() do
-          :ok -> {:ok, pid}
-          {:error, _} = err -> err
-        end
+        {:ok, pid}
 
       {:error, reason} = err ->
         Logger.error("[OptimalEngine] Failed to start: #{inspect(reason)}")
         err
     end
+  end
+
+  @doc false
+  def bootstrap_auth do
+    # The supervisor runs this synchronously. There is no worker to keep alive.
+    with :ok <- OptimalEngine.Auth.Bootstrap.run(), do: :ignore
   end
 
   # Uploads and staging folders a stopped run left behind. Only the Engine that
@@ -108,6 +113,8 @@ defmodule OptimalEngine.Application do
 
       # ── Core engine (SQLite-backed, must start first) ─────────────────────
       OptimalEngine.Store,
+      OptimalEngine.Store.ReadSnapshot,
+      OptimalEngine.Sync.SealQueue,
       # Health, collections and count comparisons of the Qdrant projection.
       OptimalEngine.Storage.Qdrant.Projection,
       unfinished_imports_child(),
@@ -116,6 +123,8 @@ defmodule OptimalEngine.Application do
       OptimalEngine.Retrieval.Search,
       # Storage audits started over HTTP, with their results (GET /api/stores/audit/jobs/:id).
       OptimalEngine.StorageAudit.Jobs,
+      {Task.Supervisor, name: OptimalEngine.Backup.Tasks},
+      OptimalEngine.Backup.Jobs,
       OptimalEngine.Pipeline.Intake,
       OptimalEngine.Insight.Simulate,
       {Registry, keys: :unique, name: OptimalEngine.SessionRegistry},

@@ -1062,7 +1062,10 @@ defmodule OptimalEngine.Store.Postgres.Schema do
       below != [] ->
         Postgrex.rollback(
           conn,
-          {:schema_drift, ["versions at or below the baseline are not recorded: #{inspect(below)}"]}
+          {:schema_drift,
+           [
+             "versions at or below the baseline are not recorded: #{inspect(below, charlists: :as_lists)}"
+           ]}
         )
 
       true ->
@@ -1285,7 +1288,7 @@ defmodule OptimalEngine.Store.Postgres.Schema do
       if recorded == plan.versions,
         do: [],
         else: [
-          "recorded versions differ: missing #{inspect(plan.versions -- recorded)}, extra #{inspect(recorded -- plan.versions)}"
+          "recorded versions differ: missing #{inspect(plan.versions -- recorded, charlists: :as_lists)}, extra #{inspect(recorded -- plan.versions, charlists: :as_lists)}"
         ]
 
     Enum.sort(

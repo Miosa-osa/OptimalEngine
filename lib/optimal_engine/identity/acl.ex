@@ -126,6 +126,22 @@ defmodule OptimalEngine.Identity.ACL do
     decide(acls, principal_id, groups, rank(Atom.to_string(permission)), absent_policy(opts))
   end
 
+  @doc "Apply the same decision rules to ACL rows and memberships read inside one transaction."
+  def allowed_in_snapshot?(rows, principal, groups, permission, opts \\ [])
+      when permission in [:read, :write] do
+    entries =
+      for [owner, group, perm] <- rows,
+          do: %{principal_id: owner, group_id: group, permission: perm}
+
+    decide(
+      entries,
+      principal,
+      MapSet.new(groups),
+      rank(Atom.to_string(permission)),
+      absent_policy(opts)
+    )
+  end
+
   @doc """
   The items of `items` the principal can `permission`, each decided by the
   resource URI `uri_of.(item)` returns, with the same rules and options as

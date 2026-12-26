@@ -724,7 +724,23 @@ defmodule OptimalEngine.Store.Dialect do
 
         true ->
           rewritten = Regex.replace(~r/\bINSERT\s+OR\s+IGNORE\b/i, masked, "INSERT", global: false)
-          {:ok, unmask(String.trim_trailing(rewritten) <> " ON CONFLICT DO NOTHING", literals)}
+          # SQLite puts OR IGNORE before the target. PostgreSQL puts its
+          # conflict clause after the values and before any RETURNING list.
+          rewritten = String.trim_trailing(rewritten)
+
+          identifiers_masked =
+            Regex.replace(~r/"(?:[^"]|"")*"/, rewritten, fn id ->
+              String.duplicate("_", byte_size(id))
+            end)
+
+          offset =
+            case Regex.run(~r/\s+RETURNING\b/i, identifiers_masked, return: :index) do
+              [{index, _}] -> index
+              nil -> byte_size(rewritten)
+            end
+
+          <<insert::binary-size(offset), returning::binary>> = rewritten
+          {:ok, unmask(insert <> " ON CONFLICT DO NOTHING" <> returning, literals)}
       end
     end
   end

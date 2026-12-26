@@ -41,9 +41,10 @@ defmodule OptimalEngine.Store.Postgres.Connection do
   - A transaction that meets either one is rolled back and its fun runs again
     from the start, so a fun must not have effects outside the database.
 
-  Retries back off exponentially with full jitter (a random pause up to a
-  window that doubles from 4 ms to 1 second), at most 25 attempts, and stop at
-  the call's timeout: each attempt gets only the time that is left, and a
+  Retries start with exponential backoff and full jitter. Persistent
+  conflicts share the remaining time across the remaining attempts, with
+  a two-second ceiling per pause. There are at most 25 attempts before
+  the call's deadline. Each attempt gets only the time that is left and a
   timeout must be finite. Each retry emits `[:optimal_engine, :store, :retry]`
   with the attempt number and, as metadata, the scope (`:statement` or
   `:transaction`) and the reason. A call that runs out of attempts or time
@@ -87,7 +88,7 @@ defmodule OptimalEngine.Store.Postgres.Connection do
   @max_attempts 25
   @unique_violation {__MODULE__, :unique_violation}
   @last_conflict {__MODULE__, :last_conflict}
-  @max_pause 1_000
+  @max_pause 2_000
   @rollback_to ~r/\A\s*ROLLBACK\s+(TRANSACTION\s+)?TO\b/i
   @dollar ~r/\$(\d+)(?!\d)/
   # A retry starts only with at least this much of the call's time left, and a
@@ -541,7 +542,8 @@ defmodule OptimalEngine.Store.Postgres.Connection do
   defp gave_up(reason, attempt, deadline, conflict) do
     started = Process.get({@last_conflict, :started, deadline})
     elapsed = if started, do: " in #{System.monotonic_time(:millisecond) - started} ms", else: ""
-    summary = "#{reason}; gave up after #{attempt} attempts#{elapsed}"
+    count = if attempt == 1, do: "1 attempt", else: "#{attempt} attempts"
+    summary = "#{reason}; gave up after #{count}#{elapsed}"
 
     Logger.warning("[Store.Postgres] #{summary}" <> conflict_detail(conflict))
 
@@ -580,12 +582,20 @@ defmodule OptimalEngine.Store.Postgres.Connection do
 
   defp remaining(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
 
-  # Full jitter over an exponential window (4 ms after the first attempt,
-  # doubling to at most a second), so writers that met the same conflict do not
-  # meet again at once; true when enough of the call's time is left after the
-  # pause for another attempt.
+  # Fast conflicts normally clear after a short random pause. A long write
+  # can keep a serializable dependency alive for many seconds. After eight
+  # retries use half to all of each remaining attempt's share of the budget.
+  # No checked-out connection or transaction is held during this sleep.
   defp retry_after_backoff?(attempt, deadline) do
-    pause = :rand.uniform(min(@max_pause, 2 ** min(attempt + 1, 10)))
+    pause =
+      if attempt <= 8 do
+        :rand.uniform(2 ** (attempt + 1))
+      else
+        budget = max(0, remaining(deadline) - @min_attempt)
+        share = min(@max_pause, div(budget, @max_attempts - attempt))
+        floor = div(share, 2)
+        floor + :rand.uniform(max(1, share - floor))
+      end
 
     if remaining(deadline) - pause >= @min_attempt do
       Process.sleep(pause)

@@ -349,40 +349,35 @@ defmodule OptimalEngine.Compliance.Retention do
   # rewrite itself is captured after it and replicates the redacted text.
   defp rewrite_context(target, tenant_id, content, l0, l1) do
     Store.transaction(fn txn ->
-      with {:ok, rows} <-
-             Store.txn_query(
-               txn,
-               "SELECT workspace_id FROM contexts WHERE id = ?1 AND tenant_id = ?2",
-               [target.id, tenant_id]
-             ),
-           :ok <- redact_ledger(txn, rows, target.id, tenant_id),
-           {:ok, _} <-
-             Store.txn_execute(
-               txn,
-               """
-               UPDATE contexts SET content = ?1, l0_abstract = ?2, l1_overview = ?3,
-                 metadata = CASE WHEN json_valid(metadata)
-                            THEN json_remove(metadata, '$.source_package_id') ELSE metadata END
-               WHERE id = ?4 AND tenant_id = ?5
-               """,
-               [content, l0, l1, target.id, tenant_id]
-             ) do
-        {:ok, :rewritten}
+      rewrite = fn ->
+        Store.txn_execute(
+          txn,
+          """
+          UPDATE contexts SET content = ?1, l0_abstract = ?2, l1_overview = ?3,
+            metadata = CASE WHEN json_valid(metadata)
+                       THEN json_remove(metadata, '$.source_package_id') ELSE metadata END
+          WHERE id = ?4 AND tenant_id = ?5
+          """,
+          [content, l0, l1, target.id, tenant_id]
+        )
+      end
+
+      case Store.txn_query(
+             txn,
+             "SELECT workspace_id FROM contexts WHERE id = ?1 AND tenant_id = ?2",
+             [target.id, tenant_id]
+           ) do
+        {:ok, [[workspace_id]]} when is_binary(workspace_id) ->
+          Redaction.rewrite_context(txn, tenant_id, workspace_id, target.id, rewrite)
+
+        {:ok, _} ->
+          rewrite.()
+
+        error ->
+          error
       end
     end)
   end
-
-  defp redact_ledger(txn, [[workspace_id]], id, tenant_id) when is_binary(workspace_id) do
-    {:ok, _} =
-      Redaction.redact_rows(txn, workspace_id, "contexts", [id],
-        tenant_id: tenant_id,
-        reason: "retention_redact"
-      )
-
-    :ok
-  end
-
-  defp redact_ledger(_txn, _rows, _id, _tenant_id), do: :ok
 
   # Audit trace: best-effort. A failure here is logged but never
   # propagates — a trace insert failure must NOT make a successful

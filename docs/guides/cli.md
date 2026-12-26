@@ -21,8 +21,8 @@ Two other command surfaces exist and are not this client:
 From a release archive:
 
 ```bash
-tar -xzf optimal-0.5.0-linux-amd64.tar.gz
-optimal-0.5.0-linux-amd64/install.sh            # /usr/local/bin if writable, else ~/.local/bin
+tar -xzf optimal-0.6.0-linux-amd64.tar.gz
+optimal-0.6.0-linux-amd64/install.sh            # /usr/local/bin if writable, else ~/.local/bin
 optimal --version
 ```
 
@@ -93,6 +93,7 @@ The client never sends `actor_id`, `verifier_id` or `created_by`; the Engine tak
 | 401 | 77 | `authentication required` (no key) or `authentication failed` with the key's source, plus the Engine's code |
 | 403 | 77 | `permission denied (HTTP 403: <code>)`, for example `permission_scope_denied` or `workspace_scope_denied` |
 | 400 `workspace_required` | 64 | The key is limited to named workspaces; pass `--workspace` or set `OPTIMAL_WORKSPACE` |
+| 404 `workspace_not_registered` | 1 | Run `optimal workspaces` and use the full workspace ID returned by the Engine. |
 | 426 | 78 | The Engine refuses this client's major release; the line says which client to install |
 | 200 without the field the command reads | 65 | For example a `log` answer with no `text` |
 | No response | 69 | `cannot reach the Engine at <url>` |

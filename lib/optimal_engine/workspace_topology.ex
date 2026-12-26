@@ -17,25 +17,6 @@ defmodule OptimalEngine.WorkspaceTopology do
   alias OptimalEngine.Workspace.Filesystem, as: WorkspaceFilesystem
   alias OptimalEngine.WorkspaceExport
 
-  @standard_node_types [
-    {"entity", "Entity", "Business, organization, institution, or operating entity."},
-    {"division", "Division", "Major operating branch inside an organization or workspace."},
-    {"department", "Department", "Functional area inside an entity."},
-    {"team", "Team", "Group of people or agents working together."},
-    {"role", "Role", "Named responsibility or position held by a person or agent."},
-    {"project", "Project", "Bounded initiative with a target outcome."},
-    {"process", "Process", "Repeatable sequence of work with defined inputs and outputs."},
-    {"task", "Task", "Assignable unit of work with a completion state."},
-    {"operation", "Operation", "Ongoing process or business function."},
-    {"learning", "Learning", "Knowledge acquisition or capability development."},
-    {"person", "Person", "Individual human, agent, partner, customer, or stakeholder."},
-    {"customer", "Customer", "Client account or customer organization receiving ongoing value."},
-    {"product", "Product", "Product, platform, system, or offer."},
-    {"partnership", "Partnership",
-     "Collaboration, joint venture, or external working relationship."},
-    {"context", "Context", "Reference context with a lifecycle and relationships."}
-  ]
-
   @type topology_change_request :: %{
           id: String.t(),
           tenant_id: String.t(),
@@ -145,22 +126,7 @@ defmodule OptimalEngine.WorkspaceTopology do
 
   @doc "Ensure a workspace has the standard Node Types."
   @spec ensure_standard_node_types(Workspace.t() | map()) :: :ok | {:error, term()}
-  def ensure_standard_node_types(%{id: workspace_id, tenant_id: tenant_id}) do
-    @standard_node_types
-    |> Enum.reduce_while(:ok, fn {slug, name, description}, :ok ->
-      case create_node_type(%{
-             tenant_id: tenant_id,
-             workspace_id: workspace_id,
-             slug: slug,
-             name: name,
-             category: "standard",
-             description: description
-           }) do
-        {:ok, _type} -> {:cont, :ok}
-        {:error, reason} -> {:halt, {:error, reason}}
-      end
-    end)
-  end
+  defdelegate ensure_standard_node_types(workspace), to: NodeType, as: :ensure_standard
 
   @doc "Create or update a Node Type inside a workspace."
   @spec create_node_type(map()) :: {:ok, NodeType.t()} | {:error, term()}

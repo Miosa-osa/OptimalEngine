@@ -14,11 +14,12 @@ defmodule OptimalEngine.Embed.ChunkBackfill do
   `(workspace_id, id)` index, so no Store call examines more than `:window`
   chunks, even when only a few in a large workspace are missing; at most
   `:page` chunks are embedded and written together. A wider scope walks its
-  workspaces one after another.
+  workspaces one after another. A tenant scope uses the index with
+  tenant_id first, including for the first workspace and resume cursor.
 
   Options for `run/1` and `status/1`:
 
-    * `:workspace_id` or `:tenant_id` narrow the scope (default: every tenant);
+    * `:workspace_id` and `:tenant_id` narrow the scope together (default: every tenant);
     * `:limit` caps the chunks one run tries, or `:infinity` (default 500);
     * `:page` is how many chunks are embedded and written together (default 50);
     * `:window` is how many chunk ids one Store call examines (default 1,000);
@@ -186,7 +187,7 @@ defmodule OptimalEngine.Embed.ChunkBackfill do
   # Every workspace in scope in id order, starting at `workspace_id` (nil for
   # the first one). The cursor names the workspace a limited run stopped in.
   defp scan_workspaces(walk, nil, _after_id, limit, counts) do
-    case next_workspace(nil) do
+    case next_workspace(walk.opts, nil) do
       {:ok, nil} -> {:ok, counts, nil, limit}
       {:ok, workspace_id} -> scan_workspaces(walk, workspace_id, "", limit, counts)
       {:error, _} = error -> error
@@ -196,7 +197,7 @@ defmodule OptimalEngine.Embed.ChunkBackfill do
   defp scan_workspaces(walk, workspace_id, after_id, limit, counts) do
     case scan(walk, workspace_id, after_id, limit, counts) do
       {:ok, counts, nil, limit} ->
-        case next_workspace(workspace_id) do
+        case next_workspace(walk.opts, workspace_id) do
           {:ok, nil} -> {:ok, counts, nil, limit}
           {:ok, next} -> scan_workspaces(walk, next, "", limit, counts)
           {:error, _} = error -> error
@@ -217,7 +218,7 @@ defmodule OptimalEngine.Embed.ChunkBackfill do
        do: {:ok, counts, after_id, limit}
 
   defp scan(walk, workspace_id, after_id, limit, counts) do
-    with {:ok, last} <- window_end(workspace_id, after_id, walk.window) do
+    with {:ok, last} <- window_end(walk.opts, workspace_id, after_id, walk.window) do
       if is_nil(last) do
         {:ok, counts, nil, limit}
       else
@@ -256,61 +257,73 @@ defmodule OptimalEngine.Embed.ChunkBackfill do
   end
 
   # The last chunk id of the workspace's next window after `after_id`, or nil
-  # at the end. Read from the (workspace_id, id) index alone.
-  defp window_end(workspace_id, after_id, window) do
-    case Store.raw_query(window_end_sql(), [workspace_id, after_id, window]) do
+  # at the end. Keep the tenant filter on both sides of the window.
+  defp window_end(opts, workspace_id, after_id, window) do
+    {sql, params} = window_query(opts, workspace_id, after_id, window)
+
+    case Store.raw_query(sql, params) do
       {:ok, [[last]]} -> {:ok, last}
       {:error, _} = error -> error
     end
   end
 
   defp missing(opts, workspace_id, after_id, last, take) do
-    {tenant_sql, tenant_params} = tenant_filter(opts, 5)
-
-    Store.raw_query(
-      missing_rows_sql(tenant_sql),
-      [workspace_id, after_id, last, take] ++ tenant_params
-    )
+    {sql, params} = missing_query(opts, workspace_id, after_id, last, take)
+    Store.raw_query(sql, params)
   end
 
-  # A window always reads one workspace through its (workspace_id, id) index.
-  # INDEXED BY keeps that plan whatever the planner statistics say: statistics
-  # that show few chunks per workspace otherwise lead SQLite to range over the
-  # whole table's primary key. PostgreSQL drops the clause (Store.Dialect).
-  defp window_end_sql do
-    """
-    SELECT MAX(w.id) FROM (
-      SELECT id FROM chunks INDEXED BY idx_chunks_workspace_id
-      WHERE workspace_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3
-    ) AS w
-    """
+  # Only the two fixed index names are interpolated. The Postgres adapter
+  # strips SQLite's INDEXED BY directive before binding the same parameters.
+  defp chunk_source(opts, index) do
+    case opts[:tenant_id] do
+      nil ->
+        {"chunks c INDEXED BY idx_chunks_workspace_id", "", []}
+
+      tenant ->
+        {"chunks c INDEXED BY idx_chunks_tenant_workspace_id", " AND c.tenant_id = ?#{index}",
+         [tenant]}
+    end
   end
 
-  defp missing_rows_sql(tenant_sql) do
+  defp window_query(opts, workspace_id, after_id, window) do
+    {source, filter, params} = chunk_source(opts, 4)
+
+    sql = """
+      SELECT MAX(w.id) FROM (
+        SELECT c.id FROM #{source}
+        WHERE c.workspace_id = ?1 AND c.id > ?2#{filter} ORDER BY c.id LIMIT ?3
+      ) AS w
     """
-    SELECT c.id, c.tenant_id, c.workspace_id, c.signal_id, c.text, c.modality, c.asset_ref
-    FROM chunks c INDEXED BY idx_chunks_workspace_id
-    WHERE c.workspace_id = ?1 AND c.id > ?2 AND c.id <= ?3 AND #{missing_sql()}#{tenant_sql}
-    ORDER BY c.id
-    LIMIT ?4
+
+    {sql, [workspace_id, after_id, window] ++ params}
+  end
+
+  defp missing_query(opts, workspace_id, after_id, last, take) do
+    {source, filter, params} = chunk_source(opts, 5)
+
+    sql = """
+      SELECT c.id, c.tenant_id, c.workspace_id, c.signal_id, c.text, c.modality, c.asset_ref
+      FROM #{source}
+      WHERE c.workspace_id = ?1 AND c.id > ?2 AND c.id <= ?3#{filter} AND #{missing_sql()}
+      ORDER BY c.id LIMIT ?4
     """
+
+    {sql, [workspace_id, after_id, last, take] ++ params}
   end
 
   @doc false
-  # The statements a window runs, with sample parameters, so a test can check
-  # their query plans.
-  @spec window_statements(String.t()) :: [{String.t(), [term()]}]
-  def window_statements(workspace_id) do
+  @spec window_statements(String.t(), keyword()) :: [{String.t(), [term()]}]
+  def window_statements(workspace_id, opts \\ []) do
     [
-      {window_end_sql(), [workspace_id, "", @window]},
-      {missing_rows_sql(""), [workspace_id, "", "~", @page]}
+      window_query(opts, workspace_id, "", @window),
+      missing_query(opts, workspace_id, "", "~", @page)
     ]
   end
 
   # Whether the workspace has a missing chunk at or after `after_id`, a
   # window at a time.
   defp first_missing(opts, workspace_id, after_id, window) do
-    with {:ok, last} <- window_end(workspace_id, after_id, window) do
+    with {:ok, last} <- window_end(opts, workspace_id, after_id, window) do
       if is_nil(last) do
         {:ok, false}
       else
@@ -339,20 +352,19 @@ defmodule OptimalEngine.Embed.ChunkBackfill do
   end
 
   defp collect_workspaces(opts, after_workspace, acc) do
-    case next_workspace(after_workspace) do
+    case next_workspace(opts, after_workspace) do
       {:ok, nil} -> {:ok, Enum.reverse(acc)}
       {:ok, workspace_id} -> collect_workspaces(opts, workspace_id, [workspace_id | acc])
       {:error, _} = error -> error
     end
   end
 
-  # The first workspace with chunks after `after_workspace` (nil: the first
-  # one), one index seek. A tenant scope visits every workspace too and
-  # filters the rows: a chunk's own tenant decides, not its workspace's.
-  defp next_workspace(after_workspace) do
-    case Store.raw_query("SELECT MIN(workspace_id) FROM chunks WHERE workspace_id > ?1", [
-           after_workspace || ""
-         ]) do
+  # Follow the tenant on each chunk, including legacy workspace names.
+  defp next_workspace(opts, after_workspace) do
+    {source, filter, params} = chunk_source(opts, 2)
+    sql = "SELECT MIN(c.workspace_id) FROM #{source} WHERE c.workspace_id > ?1#{filter}"
+
+    case Store.raw_query(sql, [after_workspace || "" | params]) do
       {:ok, [[workspace_id]]} -> {:ok, workspace_id}
       {:error, _} = error -> error
     end
@@ -412,17 +424,11 @@ defmodule OptimalEngine.Embed.ChunkBackfill do
   end
 
   defp scope(opts) do
-    cond do
-      workspace_id = opts[:workspace_id] -> {"c.workspace_id = ?1", [workspace_id]}
-      tenant_id = opts[:tenant_id] -> {"c.tenant_id = ?1", [tenant_id]}
-      true -> {"1 = 1", []}
-    end
-  end
-
-  defp tenant_filter(opts, index) do
-    case opts[:workspace_id] == nil and opts[:tenant_id] do
-      tenant_id when is_binary(tenant_id) -> {" AND c.tenant_id = ?#{index}", [tenant_id]}
-      _ -> {"", []}
+    case {opts[:tenant_id], opts[:workspace_id]} do
+      {nil, nil} -> {"1 = 1", []}
+      {nil, workspace} -> {"c.workspace_id = ?1", [workspace]}
+      {tenant, nil} -> {"c.tenant_id = ?1", [tenant]}
+      {tenant, workspace} -> {"c.tenant_id = ?1 AND c.workspace_id = ?2", [tenant, workspace]}
     end
   end
 end

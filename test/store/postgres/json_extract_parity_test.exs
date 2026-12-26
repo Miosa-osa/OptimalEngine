@@ -48,6 +48,23 @@ defmodule OptimalEngine.Store.Postgres.JsonExtractParityTest do
     end
 
     [
+      {"nodes",
+       %{
+         "id" => "import:team",
+         "tenant_id" => "default",
+         "workspace_id" => "default",
+         "slug" => "team",
+         "kind" => "team",
+         "metadata" => Jason.encode!(%{"tag" => "workspace-ingest"})
+       }},
+      {"contexts",
+       %{
+         "id" => "import:source",
+         "tenant_id" => "default",
+         "workspace_id" => "default",
+         "path" => "old.md",
+         "metadata" => Jason.encode!(%{"tag" => "workspace-ingest"})
+       }},
       {"workspaces",
        %{
          "id" => @intake,
@@ -501,17 +518,22 @@ defmodule OptimalEngine.Store.Postgres.JsonExtractParityTest do
          AND c.id != COALESCE(l.source_context_id, '')
        WHERE l.tenant_id = ?1 AND l.workspace_id = ?2 AND l.state = 'open' AND l.thread_ref IS NOT NULL
        """, ["default", "default"], :rows},
-      {"lib/mix/tasks/optimal.seed.ex", "AND json_extract(metadata, '$.tag') = ?2",
-       "SELECT id FROM contexts WHERE tenant_id = ?1 AND json_extract(metadata, '$.tag') = ?2",
-       ["default", "seed-a"], :rows},
-      {"lib/mix/tasks/optimal.seed.ex",
-       "DELETE FROM contexts WHERE tenant_id = ?1 AND json_extract(metadata, '$.tag') = ?2",
-       "DELETE FROM contexts WHERE tenant_id = ?1 AND json_extract(metadata, '$.tag') = ?2",
-       ["default", "seed-b"], :changes},
+      {"lib/mix/workspace_import.ex",
+       "SELECT id FROM contexts WHERE tenant_id=?1 AND workspace_id=?2 AND json_extract(metadata, '$.tag') = ?3",
+       "SELECT id FROM contexts WHERE tenant_id=?1 AND workspace_id=?2 AND json_extract(metadata, '$.tag') = ?3",
+       ["default", "default", "seed-a"], :rows},
+      {"lib/mix/workspace_import.ex",
+       "DELETE FROM contexts WHERE tenant_id=?1 AND workspace_id=?2 AND json_extract(metadata, '$.tag') = ?3",
+       "DELETE FROM contexts WHERE tenant_id=?1 AND workspace_id=?2 AND json_extract(metadata, '$.tag') = ?3",
+       ["default", "default", "seed-b"], :changes},
+      {"lib/mix/workspace_import.ex",
+       "SELECT id, slug FROM nodes WHERE tenant_id=?1 AND workspace_id=?2 AND json_extract(metadata, '$.tag') = ?3",
+       "SELECT id, slug FROM nodes WHERE tenant_id=?1 AND workspace_id=?2 AND json_extract(metadata, '$.tag') = ?3",
+       ["default", "default", "workspace-ingest"], :rows},
       {"lib/mix/tasks/optimal.ingest_workspace.ex",
-       "json_extract(metadata, '$.tag') = 'workspace-ingest'",
-       "DELETE FROM nodes WHERE tenant_id = ?1 AND workspace_id = ?2 AND json_extract(metadata, '$.tag') = 'workspace-ingest'",
-       ["default", "default"], :changes}
+       "AND json_extract(metadata, '$.tag')='workspace-ingest'",
+       "SELECT id, metadata FROM contexts WHERE tenant_id=?1 AND workspace_id=?2 AND id IN (?3, ?4) AND path=?5 AND json_extract(metadata, '$.tag')='workspace-ingest'",
+       ["default", "default", "import:source", "import:other", "old.md"], :rows}
     ]
   end
 

@@ -151,7 +151,7 @@ defmodule OptimalEngine.API.AuthorProvenanceTest do
       # 3. Default local operator when no actor is provided.
       from_default =
         request(:post, "/api/ingest", %{
-          "text" => "Local architecture notes written directly on Roberto's workstation.",
+          "text" => "Local architecture notes written directly on Alex's workstation.",
           "workspace" => ws.id,
           "write_files" => false
         })
@@ -405,7 +405,7 @@ defmodule OptimalEngine.API.AuthorProvenanceTest do
       assert sp_mut["actor_id"] == "user:monica"
       assert mem_mut["actor_id"] == "user:monica"
 
-      # Simulate syncing down to Roberto's local machine (different local operator & remote device id).
+      # Simulate syncing down to Alex's local machine (different local operator & remote device id).
       Application.put_env(:optimal_engine, :local_operator_id, "user:robert")
 
       remote_mutations =
@@ -503,8 +503,8 @@ defmodule OptimalEngine.API.AuthorProvenanceTest do
                &(&1["entity_id"] == synced_mem_id and &1["actor_id"] == "user:monica")
              )
 
-      # When Roberto locally reclassifies Monica's synced signal, Monica stays author/created_by,
-      # Roberto becomes updated_by, and the new local sync mutation carries actor_id "user:robert".
+      # When Alex locally reclassifies Monica's synced signal, Monica stays author/created_by,
+      # Alex becomes updated_by, and the new local sync mutation carries actor_id "user:robert".
       reclass =
         request(:put, "/api/signals/#{synced_sig_id}/data-class", %{
           "workspace" => local_ws.id,

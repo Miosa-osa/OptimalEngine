@@ -26,6 +26,11 @@ defmodule OptimalEngine.ConformanceTest do
   describe "running against this Engine in process" do
     @tag :conformance
     test "every built-in check passes", %{key: key} do
+      # Production writes only accept the ID returned by workspace creation.
+      original = Application.fetch_env!(:optimal_engine, :workspaces)
+      Application.put_env(:optimal_engine, :workspaces, require_registered_on_write: true)
+      on_exit(fn -> Application.put_env(:optimal_engine, :workspaces, original) end)
+
       report =
         Conformance.run(
           url: "http://conformance.invalid",
@@ -41,7 +46,10 @@ defmodule OptimalEngine.ConformanceTest do
 
       assert report["summary"]["ok"] == true
       assert report["engine"]["application"] == "optimal_engine"
-      assert report["workspaces"]["created_by_this_run"] != []
+      assert [primary, other] = report["workspaces"]["created_by_this_run"]
+      assert String.starts_with?(primary, "default:")
+      assert report["workspaces"]["primary"] == primary
+      assert report["workspaces"]["other"] == other
 
       groups = report["checks"] |> Enum.map(& &1["group"]) |> Enum.uniq() |> Enum.sort()
 
@@ -58,6 +66,21 @@ defmodule OptimalEngine.ConformanceTest do
 
       assert stores["evidence"]["declared_by_this_build"] == stores["evidence"]["listed"]
       assert stores["evidence"]["unreachable"] == []
+    end
+
+    test "the documentation check recognizes a release even when Mix is on the code path" do
+      # Elixir ships Mix modules. An installed release has no Mix project process.
+      probe = ~S"""
+      true = Code.ensure_loaded?(Mix.Project)
+      check = Enum.find(OptimalEngine.Conformance.Checks.all(), &(&1.id == "docs.api_reference"))
+      {:skip, reason} = check.run.(nil, %{})
+      IO.puts(reason)
+      """
+
+      args = ["--erl", "+S 2:2", "-pa", Application.app_dir(:optimal_engine, "ebin"), "-e", probe]
+      {out, status} = System.cmd("elixir", args, stderr_to_stdout: true)
+      assert status == 0, String.slice(out, -500, 500)
+      assert out =~ "no repository checkout"
     end
 
     @tag :conformance
@@ -106,6 +129,32 @@ defmodule OptimalEngine.ConformanceTest do
   end
 
   describe "a wrong Engine" do
+    test "workspace setup never authorizes a write or archive based on a guessed slug" do
+      owner = self()
+
+      transport = fn req ->
+        path = URI.parse(req.url).path
+
+        if String.ends_with?(path, "/archive") or (req.method == :post and path == "/api/loops"),
+          do: send(owner, {:unexpected_write, path})
+
+        status = if req.method == :post and path == "/api/workspaces", do: 201, else: 404
+        {:ok, %{status: status, headers: [], body: "{}"}}
+      end
+
+      report = Conformance.run(url: "http://stub.invalid", transport: transport)
+      assert report["workspaces"]["created_by_this_run"] == []
+      assert report["setup_error"] =~ "workspace ID"
+      refute_received {:unexpected_write, _}
+    end
+
+    test "a successful HTTP status alone cannot verify the draft checker" do
+      transport = fn _ -> {:ok, %{status: 200, headers: [], body: "{}"}} end
+      client = Client.new(url: "http://stub.invalid", transport: transport)
+      check = Enum.find(Checks.all(), &(&1.id == "signal.pre_send_check"))
+      assert {:fail, _} = check.run.(client, %{write_target: nil})
+    end
+
     test "fails with the expectation in the evidence" do
       report =
         Conformance.run(
@@ -116,7 +165,7 @@ defmodule OptimalEngine.ConformanceTest do
 
       assert report["summary"]["ok"] == false
       assert report["summary"]["failed"] > 0
-      assert report["engine"]["version"] == "0.5.0"
+      assert report["engine"]["version"] == "0.6.0"
 
       contract = Enum.find(report["checks"], &(&1["id"] == "version.contract"))
       assert contract["status"] == "fail"

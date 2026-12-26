@@ -30,6 +30,7 @@ defmodule OptimalEngine.ReadScope do
   next to what it kept, so a route can say its answer is not complete.
   """
 
+  alias OptimalEngine.Auth.ApiKey
   alias OptimalEngine.Identity.ACL
   alias OptimalEngine.MemoryCore.SecurityLabels
   alias OptimalEngine.Store
@@ -60,6 +61,30 @@ defmodule OptimalEngine.ReadScope do
           partitions: [String.t()],
           acl_absent: :allow | :deny
         }
+
+  @doc "Resolve a verified key's principal and grants for requests and later deliveries."
+  @spec for_key(ApiKey.t(), SecurityLabels.rank() | nil) :: t()
+  def for_key(%ApiKey{} = key, ceiling \\ nil) do
+    %__MODULE__{
+      tenant_id: key.tenant_id,
+      principal: key.principal_id || "api_key:" <> key.id,
+      labels: grant(key, "allowed_security_labels"),
+      partitions: grant(key, "allowed_partitions"),
+      acl_absent: :allow,
+      ceiling: ceiling
+    }
+  end
+
+  # An element that is not a string grants nothing (a map or a list in the
+  # metadata of a key is not a label), instead of failing the request.
+  defp grant(%ApiKey{metadata: %{} = metadata}, name) do
+    case Map.get(metadata, name) do
+      grants when is_list(grants) -> for grant <- grants, is_binary(grant), do: grant
+      _ -> []
+    end
+  end
+
+  defp grant(_key, _name), do: []
 
   @doc "The grants (labels and partitions) of the scope."
   @spec grants(t()) :: SecurityLabels.grants()
@@ -256,17 +281,22 @@ defmodule OptimalEngine.ReadScope do
   """
   @spec readable_page?(t() | nil, map()) :: boolean()
   def readable_page?(scope, page) do
-    {kept, _withheld} =
+    readable_pages(scope, page.workspace_id, [page]) != []
+  end
+
+  @doc "Apply citation labels and access lists to one batch of workspace pages."
+  def readable_pages(scope, workspace, pages) do
+    {kept, _} =
       filter_rows(
         scope,
-        page.workspace_id,
+        workspace,
         "wiki_pages",
-        [page],
+        pages,
         &wiki_row/1,
         &"wiki:#{&1.slug}:#{&1.audience}"
       )
 
-    kept != []
+    kept
   end
 
   @doc "A wiki page as the columns the lineage reads it by."
@@ -541,7 +571,8 @@ defmodule OptimalEngine.ReadScope do
 
   defp address(_workspace_id, "wiki_pages", key, _uris) when is_binary(key) do
     case Jason.decode(key) do
-      {:ok, [_tenant, slug, audience | _version]} -> "wiki:#{slug}:#{audience}"
+      {:ok, [_tenant, _workspace, slug, audience, _version]} -> "wiki:#{slug}:#{audience}"
+      {:ok, [_tenant, slug, audience, _version]} -> "wiki:#{slug}:#{audience}"
       _ -> nil
     end
   end

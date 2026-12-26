@@ -27,6 +27,9 @@ First-run:
 
 Agent loop:
   bin/optimal find "query" --workspace default:my-workspace
+  bin/optimal library projects --workspace default:my-workspace
+  bin/optimal library status --workspace default:my-workspace --project dispatch
+  bin/optimal library --help
   bin/optimal capture "raw signal" --workspace default:my-workspace
   bin/optimal aware "important signal" --workspace default:my-workspace
   bin/optimal note "thing to remember"
@@ -56,14 +59,10 @@ EOF
 need_arg() {
   local label="$1"
   local value="${2:-}"
-  if [[ -z "$value" ]]; then
+  if [[ -z "$value" || "$value" == -* ]]; then
     printf 'optimal: missing %s\n' "$label" >&2
     exit 64
   fi
-}
-
-join_args() {
-  printf '%s' "$*"
 }
 
 mix_task_name() {
@@ -88,12 +87,7 @@ for i in range(0, len(pairs), 2):
     value = pairs[i + 1]
     if value == "":
         continue
-    if value == "true":
-        payload[key] = True
-    elif value == "false":
-        payload[key] = False
-    else:
-        payload[key] = value
+    payload[key] = json.loads(value) if key in ("force", "extract_claims") else value
 print(json.dumps(payload))
 PY
 }
@@ -103,21 +97,36 @@ option_value() {
   local short="$2"
   local default="$3"
   shift 3
-  local prev=""
-  for arg in "$@"; do
-    if [[ "$prev" == "$long" || "$prev" == "$short" ]]; then
-      printf '%s' "$arg"
-      return 0
-    fi
-    case "$arg" in
-      "$long"=*)
-        printf '%s' "${arg#*=}"
-        return 0
-        ;;
+  local value="" found=""
+  while (( $# )); do
+    case "$1" in
+      "$long"|"$short") shift; value="${1:-}" ;;
+      "$long"=*) value="${1#*=}" ;;
+      *) shift; continue ;;
     esac
-    prev="$arg"
+    if [[ -n "$found" || "$value" == -* || ! "$value" =~ [^[:space:]] ]]; then
+      printf 'optimal: %s requires one value\n' "$long" >&2
+      exit 64
+    fi
+    found=1
+    shift
   done
-  printf '%s' "$default"
+  printf '%s' "${value:-$default}"
+}
+
+http_client() {
+  # A source checkout may point at a different Engine than the installed profile.
+  if [[ -n "${OPTIMAL_ENGINE_API_URL:-}" ]]; then
+    local explicit
+    explicit="$(option_value --api --url "" "$@")" || return $?
+    if [[ -z "$explicit" ]]; then
+      set -- --api "$API_URL" "$@"
+    elif [[ "${explicit%/}" != "${API_URL%/}" ]]; then
+      printf 'optimal: --api conflicts with OPTIMAL_ENGINE_API_URL\n' >&2
+      return 64
+    fi
+  fi
+  exec "$ROOT_DIR/apps/cli/optimal" "$@"
 }
 
 api_up() {
@@ -152,36 +161,18 @@ api_up() {
   fi
 }
 
-curl_auth_args() {
-  if [[ -n "${OPTIMAL_ENGINE_API_KEY:-}" ]]; then
-    printf '%s\n' -H "Authorization: Bearer ${OPTIMAL_ENGINE_API_KEY}"
-  fi
-}
-
-api_get() {
+api_call() {
   local path="$1"
+  shift
   if [[ -n "${OPTIMAL_ENGINE_API_KEY:-}" ]]; then
-    curl -fsS -H "Authorization: Bearer ${OPTIMAL_ENGINE_API_KEY}" "$API_URL$path" || return $?
-  else
-    curl -fsS "$API_URL$path" || return $?
+    set -- -H "Authorization: Bearer ${OPTIMAL_ENGINE_API_KEY}" "$@"
   fi
+  curl -fsS "$API_URL$path" "$@" || return $?
   printf '\n'
 }
 
 api_post() {
-  local path="$1"
-  local body="$2"
-  if [[ -n "${OPTIMAL_ENGINE_API_KEY:-}" ]]; then
-    curl -fsS -X POST "$API_URL$path" \
-      -H "Authorization: Bearer ${OPTIMAL_ENGINE_API_KEY}" \
-      -H 'Content-Type: application/json' \
-      -d "$body" || return $?
-  else
-    curl -fsS -X POST "$API_URL$path" \
-      -H 'Content-Type: application/json' \
-      -d "$body" || return $?
-  fi
-  printf '\n'
+  api_call "$1" -H 'Content-Type: application/json' --data-binary "$2"
 }
 
 run_mix_task() {
@@ -235,7 +226,7 @@ case "$command" in
     printf '\n'
     if api_up; then
       printf 'Live API status:\n'
-      api_get "/api/status"
+      api_call "/api/status"
     else
       run_mix_task_inline status --quick || true
     fi
@@ -248,63 +239,29 @@ case "$command" in
     "$ROOT_DIR/bin/optimal" l0 "$@" || true
     ;;
 
-  find)
+  library)
+    http_client library "$@"
+    ;;
+
+  find|search|grep)
     need_arg "query" "${1:-}"
+    [[ "$command" == find ]] && command=search
     if api_up; then
       query="$1"
+      shift
       workspace="$(option_value --workspace -w default "$@")"
-      limit="$(option_value --limit -n 10 "$@")"
-      api_get "/api/search?q=$(urlencode "$query")&workspace=$(urlencode "$workspace")&limit=$(urlencode "$limit")"
+      limit="$(option_value --limit -l "$(option_value --limit -n 10 "$@")" "$@")"
+      api_call "/api/$command?q=$(urlencode "$query")&workspace=$(urlencode "$workspace")&limit=$(urlencode "$limit")"
     else
-      run_mix_task search "$@"
+      run_mix_task "$command" "$@"
     fi
     ;;
 
-  search)
-    need_arg "query" "${1:-}"
+  health|status|l0)
     if api_up; then
-      query="$1"
-      workspace="$(option_value --workspace -w default "$@")"
-      limit="$(option_value --limit -n 10 "$@")"
-      api_get "/api/search?q=$(urlencode "$query")&workspace=$(urlencode "$workspace")&limit=$(urlencode "$limit")"
+      api_call "/api/$command"
     else
-      run_mix_task search "$@"
-    fi
-    ;;
-
-  grep)
-    need_arg "query" "${1:-}"
-    if api_up; then
-      query="$1"
-      workspace="$(option_value --workspace -w default "$@")"
-      limit="$(option_value --limit -n 10 "$@")"
-      api_get "/api/grep?q=$(urlencode "$query")&workspace=$(urlencode "$workspace")&limit=$(urlencode "$limit")"
-    else
-      run_mix_task grep "$@"
-    fi
-    ;;
-
-  health)
-    if api_up; then
-      api_get "/api/health"
-    else
-      run_mix_task health "$@"
-    fi
-    ;;
-
-  status)
-    if api_up; then
-      api_get "/api/status"
-    else
-      run_mix_task status "$@"
-    fi
-    ;;
-
-  l0)
-    if api_up; then
-      api_get "/api/l0"
-    else
-      run_mix_task l0 "$@"
+      run_mix_task "$command" "$@"
     fi
     ;;
 
@@ -328,93 +285,72 @@ case "$command" in
     run_mix_task context.refresh-stale "$@"
     ;;
 
-  capture|signal)
+  capture|signal|aware)
     need_arg "signal text" "${1:-}"
+    text="$1"
+    shift
+    workspace="$(option_value --workspace -w default "$@")"
     if api_up; then
-      text="$1"
-      workspace="$(option_value --workspace -w default "$@")"
       genre="$(option_value --genre -g "" "$@")"
       title="$(option_value --title -t "" "$@")"
       node="$(option_value --node -n "" "$@")"
       body="$(json_payload text "$text" workspace "$workspace" genre "$genre" title "$title" node "$node" extract_claims true)"
       api_post "/api/ingest" "$body"
-    else
-      run_mix_task ingest "$@"
-    fi
-    ;;
-
-  aware)
-    need_arg "signal text" "${1:-}"
-    signal_text="$1"
-    shift
-    if api_up; then
-      workspace="$(option_value --workspace -w default "$@")"
-      genre="$(option_value --genre -g "" "$@")"
-      title="$(option_value --title -t "" "$@")"
-      node="$(option_value --node -n "" "$@")"
-      body="$(json_payload text "$signal_text" workspace "$workspace" genre "$genre" title "$title" node "$node" extract_claims true)"
-      api_post "/api/ingest" "$body"
+      [[ "$command" == aware ]] || exit 0
       printf '\n[optimal.aware] Related context\n'
-      api_get "/api/search?q=$(urlencode "$signal_text")&workspace=$(urlencode "$workspace")&limit=5" || true
+      api_call "/api/search?q=$(urlencode "$text")&workspace=$(urlencode "$workspace")&limit=5" || true
       printf '\n[optimal.aware] Remembering signal summary\n'
-      body="$(json_payload content "Signal: $signal_text" workspace "$workspace" force true)"
-      api_post "/api/memory/remember" "$body" || true
+      api_post "/api/memory/remember" "$(json_payload content "Signal: $text" workspace "$workspace" force true)"
     else
-      run_mix_task_inline ingest "$signal_text" "$@"
+      run_mix_task_inline ingest "$text" "$@"
+      [[ "$command" == aware ]] || exit 0
       printf '\n[optimal.aware] Related context\n'
-      run_mix_task_inline search "$signal_text" "$@" || true
+      run_mix_task_inline search "$text" --workspace "$workspace" --limit 5 || true
       printf '\n[optimal.aware] Remembering signal summary\n'
-      run_mix_task_inline remember "Signal: $signal_text" || true
+      run_mix_task remember "Signal: $text" --workspace "$workspace" --force
     fi
     ;;
 
   remember)
-    if [[ "${1:-}" == --* || $# -eq 0 ]]; then
+    if [[ "${1:-}" == --list ]]; then
+      if api_up; then shift; http_client memory "$@"; fi
       run_mix_task remember "$@"
-    elif api_up; then
-      content="$1"
-      shift
-      workspace="$(option_value --workspace -w default "$@")"
-      body="$(json_payload content "$content" workspace "$workspace" force true)"
+    fi
+    case "${1:-}" in
+      --contextual|--mine|--escalations|--legacy)
+        if [[ -n "${OPTIMAL_ENGINE_API_KEY:-}${OPTIMAL_ENGINE_API_URL:-}" ]]; then
+          printf 'optimal: %s is a local operator option\n' "$1" >&2
+          exit 64
+        fi
+        run_mix_task remember "$@"
+        ;;
+    esac
+    need_arg "memory text" "${1:-}"
+    content="$1"
+    shift
+    workspace="$(option_value --workspace -w default "$@")"
+    if api_up; then
+      audience="$(option_value --audience -a "" "$@")"
+      tenant="$(option_value --tenant --tenant "" "$@")"
+      body="$(json_payload content "$content" workspace "$workspace" audience "$audience" tenant "$tenant" force true)"
       api_post "/api/memory/remember" "$body"
     else
-      run_mix_task remember "$@"
+      run_mix_task remember "$content" "$@"
     fi
     ;;
 
-  note)
-    need_arg "note text" "${1:-}"
-    note_text="$1"
+  note|lesson|decision|task|close)
+    need_arg "$command text" "${1:-}"
+    case "$command" in
+      note) label=Note ;;
+      lesson) label=Lesson ;;
+      decision) label=Decision ;;
+      task) label=Task ;;
+      close) label=Close-loop ;;
+    esac
+    text="$1"
     shift
-    "$ROOT_DIR/bin/optimal" remember "Note: $note_text" "$@"
-    ;;
-
-  lesson)
-    need_arg "lesson text" "${1:-}"
-    lesson_text="$1"
-    shift
-    "$ROOT_DIR/bin/optimal" remember "Lesson: $lesson_text" "$@"
-    ;;
-
-  decision)
-    need_arg "decision text" "${1:-}"
-    decision_text="$1"
-    shift
-    "$ROOT_DIR/bin/optimal" remember "Decision: $decision_text" "$@"
-    ;;
-
-  task)
-    need_arg "task text" "${1:-}"
-    task_text="$1"
-    shift
-    "$ROOT_DIR/bin/optimal" remember "Task: $task_text" "$@"
-    ;;
-
-  close)
-    need_arg "close summary" "${1:-}"
-    close_text="$1"
-    shift
-    "$ROOT_DIR/bin/optimal" remember "Close-loop: $close_text" "$@"
+    exec "$ROOT_DIR/bin/optimal" remember "$label: $text" "$@"
     ;;
 
   *)

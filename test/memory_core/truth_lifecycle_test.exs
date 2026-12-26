@@ -3,6 +3,7 @@ defmodule OptimalEngine.MemoryCore.TruthLifecycleTest do
 
   alias OptimalEngine.MemoryCore.Claim
   alias OptimalEngine.MemoryCore.ClaimExtractor
+  alias OptimalEngine.MemoryCore.DerivationLedgerEntry
   alias OptimalEngine.MemoryCore.Fact
   alias OptimalEngine.MemoryCore.FactPromoter
   alias OptimalEngine.MemoryCore.KnowledgeLifecycle
@@ -47,6 +48,48 @@ defmodule OptimalEngine.MemoryCore.TruthLifecycleTest do
         opts
       )
     )
+  end
+
+  test "a failed ledger write rolls back the entire extraction" do
+    ws = unique_workspace("atomic-extraction")
+    source = build_source(ws, "The launch was approved.")
+    now = DateTime.utc_now() |> DateTime.to_iso8601()
+
+    claim =
+      Claim.new(%{
+        id: "claim-#{ws}",
+        workspace_id: ws,
+        source_package_id: source.id,
+        claim_text: source.raw_text,
+        created_at: now,
+        updated_at: now,
+        transaction_time_start: now
+      })
+
+    edge =
+      RelationshipEdge.between(
+        source,
+        {"source_package", source.id},
+        {"claim", claim.id},
+        "supports"
+      )
+
+    ledger =
+      DerivationLedgerEntry.new("memory_core.extract_claim", "source_package_to_claim", [], [],
+        workspace_id: ws
+      )
+
+    :ok = MemoryCoreStore.insert_derivation_entry(ledger)
+    assert {:error, _} = MemoryCoreStore.insert_extraction(source, claim, [edge], ledger)
+
+    for table <- ~w(source_packages claims relationship_edges) do
+      assert {:ok, [[0]]} =
+               Store.raw_query("SELECT COUNT(*) FROM #{table} WHERE workspace_id=?1", [ws])
+    end
+
+    # A fresh ledger ID makes the exact same inputs a valid retry.
+    assert {:ok, ^claim} =
+             MemoryCoreStore.insert_extraction(source, claim, [edge], %{ledger | id: "retry-#{ws}"})
   end
 
   describe "ClaimExtractor.extract_from_source/2" do

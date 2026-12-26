@@ -661,8 +661,8 @@ defmodule OptimalEngine.Conformance.Checks do
     slug = "#{context.prefix}-#{context.run_id}-preset"
 
     case Client.post(client, "/api/init", %{"for" => preset, "slug" => slug, "name" => slug}) do
-      {:ok, %{status: 200, body: body}} when is_map(body) ->
-        workspace = body["workspace_id"] || slug
+      {:ok, %{status: 200, body: %{"workspace_id" => workspace} = body}}
+      when is_binary(workspace) and workspace != "" ->
         listed = workspace_found?(client, workspace, slug)
         archived = Client.post(client, "/api/workspaces/#{URI.encode_www_form(workspace)}/archive")
 
@@ -676,7 +676,7 @@ defmodule OptimalEngine.Conformance.Checks do
           archive: describe(archived)
         }
 
-        if not is_nil(Map.get(body, "workspace_id")) and listed and ok_status?(archived, 204) do
+        if listed and ok_status?(archived, 204) do
           {:ok, evidence}
         else
           {:fail,
@@ -744,8 +744,14 @@ defmodule OptimalEngine.Conformance.Checks do
               {draft["draft"], Client.post(client, "/api/signals/check", body)}
             end)
 
-          failures =
-            for {_draft, result} <- results, not ok_status?(result, 200), do: describe(result)
+          complete? =
+            Enum.all?(results, fn
+              {_, {:ok, %{status: 200, body: %{"ok" => ok, "flags" => flags}}}} ->
+                is_boolean(ok) and is_list(flags)
+
+              _ ->
+                false
+            end)
 
           evidence = %{
             url: "POST /api/signals/check",
@@ -753,7 +759,7 @@ defmodule OptimalEngine.Conformance.Checks do
             results: Enum.map(results, &describe_check/1)
           }
 
-          if failures == [] do
+          if complete? do
             {:ok, evidence}
           else
             {:fail, Map.put(evidence, :expectation, "200 with a check report for every draft")}
@@ -1289,13 +1295,13 @@ defmodule OptimalEngine.Conformance.Checks do
   end
 
   defp api_reference(client) do
-    if Code.ensure_loaded?(Mix.Project) and Mix.Project.get() do
+    if root = OptimalEngine.API.Reference.project_root() do
       # The file comparison alone proves the checkout is consistent. It only
       # attests this Engine when this Engine answered, so an unreachable one
       # fails the check instead of passing on a local file read.
       case Client.get(client, "/api/version") do
         {:ok, %{status: 200}} ->
-          compare_reference()
+          compare_reference(root)
 
         {:ok, %{status: status}} ->
           {:fail,
@@ -1311,9 +1317,7 @@ defmodule OptimalEngine.Conformance.Checks do
     error -> {:fail, %{file: "docs/reference/api.md", error: Exception.message(error)}}
   end
 
-  defp compare_reference do
-    root = Mix.Project.project_file() |> Path.dirname()
-
+  defp compare_reference(root) do
     case OptimalEngine.API.Reference.check(root) do
       :ok ->
         {:ok,
