@@ -122,12 +122,17 @@ defmodule OptimalEngine.Memory.WikiBridge do
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     audience = Keyword.get(opts, :audience, "default")
 
-    with {:ok, mem} <- Memory.get(memory_id) do
+    with {:ok, mem} <- Memory.get(memory_id),
+         true <-
+           (mem.workspace_id == workspace_id and mem.tenant_id == tenant_id) || {:error, :not_found} do
       page = fetch_or_scaffold(tenant_id, workspace_id, slug, audience)
       updated_page = append_memory_citation(page, mem)
 
-      case Store.put(updated_page) do
-        :ok -> {:ok, updated_page}
+      with true <- OptimalEngine.ReadScope.readable_page?(opts[:read_scope], updated_page),
+           :ok <- Store.put(updated_page) do
+        {:ok, updated_page}
+      else
+        false -> {:error, :not_found}
         error -> error
       end
     end
@@ -179,7 +184,9 @@ defmodule OptimalEngine.Memory.WikiBridge do
     # Check existing memories for this claim hash via metadata.
     existing =
       Memory.list(
+        tenant_id: tenant_id,
         workspace_id: workspace_id,
+        audience: audience || "default",
         include_forgotten: false,
         include_old_versions: false,
         limit: 1000

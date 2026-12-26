@@ -544,7 +544,6 @@ class Proof:
         self.info("%d of %d offline writes accepted by the laptop, %s changes pending for the relay; cloud note edit: %s" % (len(ids), OFFLINE_WRITES, pending, cloud_edit))
 
         self.gate.start()
-        back = time.time()
         arrived, seconds = wait_for(lambda: self.all_on_cloud(ids, marker), 6 * self.interval + 60, step=2)
 
         def drained():

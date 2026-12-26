@@ -4,6 +4,42 @@ defmodule OptimalEngine.Conformance.StoreProofTest do
   alias OptimalEngine.Conformance
 
   describe "the store reality proof" do
+    @tag :tmp_dir
+    test "a standalone check removes its temporary files and PostgreSQL schema", %{tmp_dir: tmp} do
+      marker = Path.expand("proof-paths.json", tmp)
+
+      path =
+        write_script("""
+        paths = [System.fetch_env!("STORE_PROOF_OUT"), System.get_env("OPTIMAL_POSTGRES_SCHEMA")]
+        File.write!(#{inspect(marker)}, Jason.encode!(paths))
+        IO.puts(Jason.encode!(%{"stores" => [], "catalog_coverage" => %{"complete" => true}, "summary" => %{"failed" => 0}}))
+        """)
+
+      # A CLI process has no running Engine to start the database driver for it.
+      expr = """
+      [check] = OptimalEngine.Conformance.StoreProof.check(#{inspect(path)})
+      {:ok, _} = check.run.(nil, nil)
+      """
+
+      {output, status} =
+        System.cmd("mix", ["run", "--no-start", "-e", expr], stderr_to_stdout: true)
+
+      assert status == 0, String.slice(output, -500, 500)
+      [report, schema] = marker |> File.read!() |> Jason.decode!()
+      refute File.exists?(Path.dirname(report))
+
+      if OptimalEngine.Store.selected?(OptimalEngine.Store.Postgres) do
+        assert schema =~ ~r/^oe_store_proof_/
+
+        assert {:ok, %Postgrex.Result{rows: []}} =
+                 Postgrex.query(
+                   OptimalEngine.Store.Postgres.Pool,
+                   "SELECT 1 FROM pg_namespace WHERE nspname = $1",
+                   [schema]
+                 )
+      end
+    end
+
     test "a proof script that passes becomes one passing check" do
       path =
         write_script("""

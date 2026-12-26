@@ -37,9 +37,9 @@ defmodule Mix.Tasks.Optimal.Ingest do
   def run(args) do
     Mix.Task.run("app.start")
 
-    {opts, positional, _} =
+    {opts, positional, invalid} =
       OptionParser.parse(args,
-        switches: [
+        strict: [
           file: :string,
           genre: :string,
           title: :string,
@@ -51,6 +51,9 @@ defmodule Mix.Tasks.Optimal.Ingest do
         aliases: [f: :file, g: :genre, t: :title, n: :node, w: :workspace]
       )
 
+    if invalid != [], do: Mix.raise("Invalid ingest option")
+    if opts[:workspace] && String.trim(opts[:workspace]) == "", do: Mix.raise("Missing workspace")
+
     text = resolve_text(opts, positional)
     intake_opts = build_intake_opts(opts)
 
@@ -59,7 +62,7 @@ defmodule Mix.Tasks.Optimal.Ingest do
 
     case OptimalEngine.Pipeline.Intake.process(text, intake_opts) do
       {:ok, result} -> print_result(result)
-      {:error, reason} -> IO.puts("[intake] Failed: #{inspect(reason)}")
+      {:error, reason} -> Mix.raise("ingest failed: #{inspect(reason)}")
     end
   end
 

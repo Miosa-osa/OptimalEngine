@@ -39,6 +39,16 @@ defmodule OptimalEngine.BackupTest do
     assert {:error, {:parent_missing, _}} = Backup.create(target)
   end
 
+  test "verification never certifies an empty, missing or unreadable snapshot", %{tmp_dir: tmp} do
+    target = Path.join(tmp, "missing.db")
+    assert {:error, _} = Backup.verify(target)
+    refute File.exists?(target)
+    File.write!(target, "")
+    assert {:error, :empty_snapshot} = Backup.verify(target)
+    File.write!(target, "not a database")
+    assert {:error, _} = Backup.verify(target)
+  end
+
   test "verify/1 returns :ok on a clean backup", %{tmp_dir: tmp} do
     target = Path.join(tmp, "verify.db")
     {:ok, _} = Backup.create(target)
@@ -52,6 +62,27 @@ defmodule OptimalEngine.BackupTest do
   end
 
   describe "restore/2 into a target path" do
+    test "immediate retries preserve each previous database", %{tmp_dir: tmp} do
+      source = Path.join(tmp, "source.db")
+      target = Path.join(tmp, "current.db")
+      {:ok, db} = Exqlite.Sqlite3.open(source)
+      :ok = Exqlite.Sqlite3.execute(db, "CREATE TABLE example(id INTEGER PRIMARY KEY)")
+      :ok = Exqlite.Sqlite3.close(db)
+      checksum = sha256(source)
+
+      archives =
+        for previous <- ~w(first second third) do
+          File.write!(target, previous)
+
+          assert {:ok, %{archived: path}} =
+                   Backup.restore(source, target: target, checksum_sha256: checksum)
+
+          path
+        end
+
+      assert Enum.map(archives, &File.read!/1) == ~w(first second third)
+    end
+
     test "restores a cataloged backup and proves the bytes match", %{tmp_dir: tmp} do
       source = Path.join(tmp, "source.db")
       target = Path.join(tmp, "restored.db")

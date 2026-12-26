@@ -959,6 +959,62 @@ defmodule OptimalEngine.StewardReviewTenantTest do
       }
     end
 
+    test "restoring a missing type records each affected node once, including a dangling ID", ctx do
+      first = node(ctx.a, ctx.a_ws, "dangling", "domain")
+      second = node(ctx.a, ctx.a_ws, "unlinked", "domain")
+
+      :ok =
+        Store.raw_execute("UPDATE nodes SET node_type_id=?1 WHERE id=?2", [
+          "#{ctx.a_ws}:domain",
+          first
+        ])
+
+      opts = [tenant_id: ctx.a, actor_id: "user:steward"]
+      assert {:ok, 3} = DataSteward.repair_node_types(opts)
+
+      for id <- [first, second] do
+        assert node_row(id) == {"domain", "#{ctx.a_ws}:domain"}
+        assert {:ok, [[json]]} = Store.raw_query("SELECT metadata FROM nodes WHERE id=?1", [id])
+        assert Jason.decode!(json)["hierarchy_repaired_by"] == "user:steward"
+      end
+
+      assert {:ok, 0} = DataSteward.repair_node_types(opts)
+    end
+
+    test "legacy cycles are visible and ancestor lookup stops", ctx do
+      first = node(ctx.a, ctx.a_ws, "cycle-first", "team")
+      second = node(ctx.a, ctx.a_ws, "cycle-second", "team")
+
+      for {child, parent} <- [{first, second}, {second, first}] do
+        :ok = Store.raw_execute("UPDATE nodes SET parent_id=?1 WHERE id=?2", [parent, child])
+      end
+
+      assert {:ok, audit} = HierarchyAudit.run(ctx.a)
+      check = Enum.find(audit.checks, &(&1.name == "node_parents"))
+      assert Enum.any?(check.issues, &(&1.id == first and &1.reason == "parent_cycle"))
+
+      assert {:error, :parent_cycle} =
+               OptimalEngine.Topology.Node.ancestors(first,
+                 tenant_id: ctx.a,
+                 workspace_id: ctx.a_ws
+               )
+    end
+
+    test "fills missing standard types only where required and leaves custom types for review",
+         ctx do
+      domain = node(ctx.a, ctx.a_ws, "department-area", "domain")
+      unit = node(ctx.a, ctx.a_ws, "field-unit", "unit")
+      custom = node(ctx.a, ctx.a_ws, "unmapped", "local-kind")
+      other = node(ctx.b, ctx.b_ws, "other-area", "domain")
+      opts = [tenant_id: ctx.a, actor_id: "user:steward"]
+      assert {:ok, 3} = DataSteward.repair_node_types(opts)
+      assert node_row(domain) == {"domain", "#{ctx.a_ws}:domain"}
+      assert node_row(unit) == {"unit", "#{ctx.a_ws}:department"}
+      assert node_row(custom) == {"local-kind", nil}
+      assert node_row(other) == {"domain", nil}
+      assert {:ok, 0} = DataSteward.repair_node_types(opts)
+    end
+
     test "retypes the caller's nodes and leaves every other tenant's as they were", ctx do
       assert {:ok, updated} =
                DataSteward.repair_node_types(tenant_id: ctx.a, actor_id: "user:steward")

@@ -1,17 +1,33 @@
-# Optimal Engine — Core Concepts
+# Optimal Engine concepts
 
 This file is the compact concept map for agents using Optimal Engine.
 
 ## Mental Model
 
 ```text
-Tenant / Organization
-  -> Workspaces
-      -> Nodes
-          -> Sources, Signals, Claims, Facts, Memories, Workflows, Skills
+Tenant
+  -> Organization
+    -> Workspace
+      -> Nodes and relationships
+      -> Sources, signals, claims and facts
+      -> Project libraries with private or team visibility
 ```
 
-Projects are Nodes inside a Workspace. They are not peers of Workspace.
+A tenant comes from the authenticated key.
+The workspace identifies the organization.
+Use the workspace ID and node ID the Engine returns.
+A `project` node describes bounded work.
+A library project can also bind to an existing operation, product, domain, context or learning node.
+Check the caller’s project grant and the requested visibility before reading or writing.
+Private libraries belong to individual principals.
+
+## When instructions change
+
+Preserve the original, save the new evidence and submit the proposed text to Change Agent.
+An authorized human reviews the exact proposal.
+Selecting an approved revision as the reference is a separate action.
+Cite the revision and section you read, even if the current reference later changes.
+To share an approved copy with a different Engine, use the release process.
 
 ## Storage, Layers, And Surfaces
 

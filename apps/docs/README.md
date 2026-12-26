@@ -1,71 +1,60 @@
-# Optimal Engine Docs Site
+# Optimal Engine docs site
 
-SvelteKit static documentation surface for
-[Optimal Engine](https://github.com/Miosa-osa/OptimalEngine).
+The home page gives readers a local check, a sample citation and a directory of guides.
+The [Markdown documentation](../../docs/README.md) is the source for those guides.
+The site serves pre-rendered HTML and filters the directory in the browser.
+It needs no Engine, API key or database.
 
-This app is a projection surface. It should explain the backend runtime:
-workspace topology, source-first intake, Signal classification, Memory Core,
-Context Packages, Active Memory Pools, workflow/Skill Packages, tool/model
-governance, integrations, and wiki/export projections. It is not the canonical
-store.
+## Work locally
 
-## Run locally
+From the repository root, use Node.js and npm.
 
 ```bash
 cd apps/docs
-npm install
-npm run dev        # dev server at http://localhost:1422
+npm ci --ignore-scripts
+npm run dev
 ```
 
-## Build (static)
+Open [the local page](http://localhost:1422).
+Stop the dev server before starting a preview on that port.
 
-```bash
-npm run build      # produces build/
-```
+## Build and check a revision
 
-The output is a fully static site. Every route is pre-rendered at build time.
-Serve with any static host.
-
-## Type check
+From `apps/docs`, build after the commit exists on GitHub.
 
 ```bash
 npm run check
+VITE_DOCS_REF="$(git rev-parse HEAD)" npm run build
+test -s build/index.html
+npm run preview
 ```
 
-## Deploy
+The default link target is `main`.
+For a pull request or release preview, use its full 40-character Git commit ID to keep all guide links on the same revision.
+Unpublished changes to the Markdown files are only visible in your checkout.
+
+Check the opening example with JavaScript disabled.
+With JavaScript enabled, filter by `change agent`, open the playbook guide and confirm the URL contains the expected revision.
+Use the copy button to compare the terminal command with the [local check](../../GETTING_STARTED.md#run-the-local-check).
+Check both themes on phone and desktop widths.
+
+## Serve with Caddy
+
+From the repository root, build the [docs image](../../deploy/Dockerfile.docs) with the site directory as the build context.
 
 ```bash
-# Netlify
-netlify deploy --dir build --prod
-
-# Cloudflare Pages
-wrangler pages publish build
-
-# nginx — point root at build/
+docker build -f deploy/Dockerfile.docs \
+  --build-arg VITE_DOCS_REF="$(git rev-parse HEAD)" \
+  -t optimal-docs:local apps/docs
+docker run --rm -p 127.0.0.1:1422:80 optimal-docs:local
 ```
 
-## Structure
+The [Caddy configuration](Caddyfile) serves `index.html` at `/` and returns HTTP 404 for missing paths.
+Only versioned files under `/_app/immutable/` receive a long cache lifetime.
+The page and version manifest revalidate on each visit.
 
-```
-src/
-├── routes/
-│   ├── +layout.svelte           Header shell
-│   └── +page.svelte             Current docs landing page
-└── lib/
-    ├── components/
-    │   ├── CodeBlock.svelte
-    │   └── EngineThemeToggle.svelte
-```
+## Update the directory
 
-## Content Rule
-
-The canonical markdown docs live under `docs/`. Keep product/architecture truth
-there first, then mirror or render it here. Do not introduce separate
-architecture claims in this app that disagree with `docs/README.md`.
-
-## Tech
-
-- SvelteKit 2 + Svelte 5 (runes)
-- adapter-static, prerender: true
-- No external UI dependencies — all styles are hand-written CSS vars from the Foundation token system
-- Port 1422 (dev + preview)
+Edit the guide in [docs](../../docs/README.md) first.
+Keep titles, paths and filter terms in [the directory](src/routes/+page.svelte) aligned with it.
+The [link helper](src/lib/source.ts) builds GitHub URLs from the selected revision.

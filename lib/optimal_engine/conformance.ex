@@ -111,6 +111,8 @@ defmodule OptimalEngine.Conformance do
           error = Map.get(workspace, :create_error),
           do: "#{workspace.slug}: #{error}"
 
+    created = Enum.filter(created, & &1.created)
+
     %{
       url: client.url,
       key: client.key,
@@ -118,16 +120,12 @@ defmodule OptimalEngine.Conformance do
       run_id: run_id,
       primary: primary,
       other: other,
-      created: Enum.filter(created, & &1.created),
+      created: created,
       prefix: Keyword.get(opts, :prefix) || "conformance",
       setup_error: Enum.join(errors, "; ") |> then(&if(&1 == "", do: nil, else: &1)),
       # A probe that writes only runs in a workspace this run created and
       # archives, never in a workspace the operator named.
-      write_target:
-        created
-        |> Enum.filter(& &1.created)
-        |> List.first()
-        |> then(&if(&1, do: &1.slug, else: nil)),
+      write_target: Enum.find_value(created, & &1.id),
       anonymous: Client.new(url: client.url, transport: client.transport, timeout: client.timeout),
       expected_stores: expected_stores(),
       archived: []
@@ -156,14 +154,21 @@ defmodule OptimalEngine.Conformance do
 
     case Client.post(client, "/api/workspaces", %{slug: slug, name: slug}) do
       {:ok, %{status: 201, body: body}} when is_map(body) ->
-        {slug, %{slug: slug, id: workspace_id(body) || slug, created: true}}
+        # The server qualifies the slug with its tenant. Use the same identity
+        # for reads, scoped keys, writes and cleanup.
+        case workspace_id(body) do
+          id when is_binary(id) and id != "" ->
+            {id, %{slug: slug, id: id, created: true}}
+
+          _ ->
+            {slug, %{slug: slug, created: false, create_error: "missing workspace ID"}}
+        end
 
       {:ok, %{status: status, body: body}} ->
-        {slug,
-         %{slug: slug, id: slug, created: false, create_error: "HTTP #{status} #{inspect(body)}"}}
+        {slug, %{slug: slug, created: false, create_error: "HTTP #{status} #{inspect(body)}"}}
 
       {:error, reason} ->
-        {slug, %{slug: slug, id: slug, created: false, create_error: inspect(reason)}}
+        {slug, %{slug: slug, created: false, create_error: inspect(reason)}}
     end
   end
 
@@ -173,7 +178,7 @@ defmodule OptimalEngine.Conformance do
     archived =
       Enum.map(context.created, fn workspace ->
         %{
-          workspace: workspace.slug,
+          workspace: workspace.id,
           status:
             describe(
               Client.post(client, "/api/workspaces/#{URI.encode_www_form(workspace.id)}/archive")
@@ -256,7 +261,7 @@ defmodule OptimalEngine.Conformance do
       "workspaces" => %{
         "primary" => context.primary,
         "other" => context.other,
-        "created_by_this_run" => Enum.map(context.created, & &1.slug)
+        "created_by_this_run" => Enum.map(context.created, & &1.id)
       },
       "started_at" => DateTime.to_iso8601(started),
       "finished_at" => DateTime.to_iso8601(finished),

@@ -20,19 +20,23 @@ defmodule OptimalEngine.Embed.Ollama do
   @doc """
   Returns `true` if the Ollama daemon is reachable, `false` otherwise.
 
-  Result is cached in the calling process dictionary for 60 seconds.
+  A caller can shorten the probe with `:timeout_ms`.
+  Cache the last result for 60 seconds for the same host and timeout only.
   """
-  @spec available?() :: boolean()
-  def available? do
+  @spec available?(keyword()) :: boolean()
+  def available?(opts \\ []) do
     now = System.monotonic_time(:millisecond)
+    cfg = config()
+    timeout = request_timeout(cfg, opts)
+    probe = {cfg[:host], timeout}
 
     case Process.get(@availability_cache_key) do
-      {result, cached_at} when now - cached_at < @availability_ttl_ms ->
+      {^probe, result, cached_at} when now - cached_at < @availability_ttl_ms ->
         result
 
       _ ->
-        result = check_availability()
-        Process.put(@availability_cache_key, {result, now})
+        result = check_availability(timeout)
+        Process.put(@availability_cache_key, {probe, result, now})
         result
     end
   end
@@ -191,7 +195,8 @@ defmodule OptimalEngine.Embed.Ollama do
 
   ## Options
   - `:model` — override the default generate model
-  - `:system` — system prompt string to prepend to the request
+  - `:system` - system prompt string to prepend to the request
+  - `:timeout_ms` - shorter deadline for optional generation
   """
   @spec generate(String.t(), keyword()) :: {:ok, String.t()} | {:error, atom()}
   def generate(prompt, opts \\ []) do
@@ -202,7 +207,7 @@ defmodule OptimalEngine.Embed.Ollama do
       %{"model" => model, "prompt" => prompt, "stream" => false}
       |> maybe_add_system(Keyword.get(opts, :system))
 
-    case post_json("/api/generate", body) do
+    case post_json("/api/generate", body, request_timeout(cfg, opts)) do
       {:ok, %{"response" => text}} ->
         {:ok, text}
 
@@ -315,8 +320,8 @@ defmodule OptimalEngine.Embed.Ollama do
   # Private helpers
   # ---------------------------------------------------------------------------
 
-  defp check_availability do
-    case get_json("/api/tags") do
+  defp check_availability(timeout) do
+    case get_json("/api/tags", timeout) do
       {:ok, _} -> true
       _ -> false
     end
@@ -330,16 +335,17 @@ defmodule OptimalEngine.Embed.Ollama do
   defp maybe_add_system(body, system), do: Map.put(body, "system", system)
 
   defp config do
-    # 30s was too generous — it let a slow / degraded Ollama stall the
-    # Search GenServer long enough that subsequent searches queued
-    # behind a dead call. 5s fails fast and lets us degrade to FTS-only
-    # retrieval cleanly.
     Application.get_env(:optimal_engine, :ollama,
       host: "http://localhost:11434",
       embed_model: "nomic-embed-text",
       generate_model: "qwen3:1.7b",
       timeout_ms: 5_000
     )
+  end
+
+  defp request_timeout(cfg, opts) do
+    configured = cfg[:timeout_ms] || 30_000
+    min(Keyword.get(opts, :timeout_ms, configured), configured)
   end
 
   defp post_json(path, body, timeout_override \\ nil) do
@@ -353,7 +359,7 @@ defmodule OptimalEngine.Embed.Ollama do
     content_type = ~c"application/json"
     encoded_body = Jason.encode!(body)
 
-    http_opts = [timeout: timeout_ms, connect_timeout: 5_000]
+    http_opts = [timeout: timeout_ms, connect_timeout: min(5_000, timeout_ms)]
 
     case :httpc.request(:post, {url, headers, content_type, encoded_body}, http_opts, []) do
       {:ok, {{_version, status, _reason}, _resp_headers, resp_body}} ->
@@ -365,14 +371,14 @@ defmodule OptimalEngine.Embed.Ollama do
     end
   end
 
-  defp get_json(path) do
+  defp get_json(path, timeout_override \\ nil) do
     :inets.start()
 
     cfg = config()
     url = (cfg[:host] <> path) |> to_charlist()
-    timeout_ms = cfg[:timeout_ms] || 30_000
+    timeout_ms = timeout_override || cfg[:timeout_ms] || 30_000
 
-    http_opts = [timeout: timeout_ms, connect_timeout: 5_000]
+    http_opts = [timeout: timeout_ms, connect_timeout: min(5_000, timeout_ms)]
 
     case :httpc.request(:get, {url, []}, http_opts, []) do
       {:ok, {{_version, status, _reason}, _resp_headers, resp_body}} ->

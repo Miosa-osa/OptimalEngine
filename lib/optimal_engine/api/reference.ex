@@ -26,6 +26,15 @@ defmodule OptimalEngine.API.Reference do
 
   @type route :: %{method: String.t(), path: String.t(), router: String.t()}
 
+  @doc "The active Mix checkout, or nil in a packaged Engine."
+  @spec project_root() :: Path.t() | nil
+  def project_root do
+    # A release may ship Mix modules without starting the Mix application.
+    if List.keymember?(Application.started_applications(), :mix, 0) && Mix.Project.get() do
+      Path.dirname(Mix.Project.project_file())
+    end
+  end
+
   @doc "The reference file path for a repository root."
   @spec output_path(Path.t()) :: Path.t()
   def output_path(root), do: Path.join(root, @output)

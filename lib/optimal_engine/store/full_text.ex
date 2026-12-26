@@ -57,6 +57,13 @@ defmodule OptimalEngine.Store.FullText do
   # its key, the indexed columns in FTS5's column order, and FTS5's tokenize
   # option (nil is FTS5's default, unicode61).
   @indexes %{
+    "library_fts" => %{
+      name: "library_fts",
+      table: "library_sections",
+      key: "id",
+      columns: ["title", "content"],
+      tokenize: nil
+    },
     "contexts_fts" => %{
       name: "contexts_fts",
       table: "contexts",

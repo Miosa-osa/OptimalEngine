@@ -354,10 +354,12 @@ defmodule OptimalEngine.Memory.Versioned.Store do
   @spec get_relations(String.t()) :: {:ok, [list()]} | {:error, term()}
   def get_relations(memory_id) when is_binary(memory_id) do
     sql = """
-    SELECT id, source_memory_id, target_memory_id, relation, created_at
-    FROM memory_relations
-    WHERE source_memory_id = ?1 OR target_memory_id = ?1
-    ORDER BY created_at ASC
+    SELECT r.id, r.source_memory_id, r.target_memory_id, r.relation, r.created_at
+    FROM memory_relations r
+    JOIN memories s ON s.id = r.source_memory_id AND s.workspace_id = r.workspace_id AND s.tenant_id = r.tenant_id
+    JOIN memories t ON t.id = r.target_memory_id AND t.workspace_id = r.workspace_id AND t.tenant_id = r.tenant_id
+    WHERE r.source_memory_id = ?1 OR r.target_memory_id = ?1
+    ORDER BY r.created_at ASC, r.id
     """
 
     Store.raw_query(sql, [memory_id])
@@ -367,15 +369,15 @@ defmodule OptimalEngine.Memory.Versioned.Store do
   Returns all memories in the version chain rooted at `root_id`, ordered
   by version ascending.
   """
-  @spec get_version_chain(String.t(), String.t()) :: {:ok, [list()]} | {:error, term()}
-  def get_version_chain(root_id, workspace_id) when is_binary(root_id) do
+  @spec get_version_chain(String.t(), String.t(), String.t()) :: {:ok, [list()]} | {:error, term()}
+  def get_version_chain(root_id, workspace_id, tenant_id) when is_binary(root_id) do
     sql = """
     SELECT #{@select_cols} FROM memories
-    WHERE workspace_id = ?1 AND (root_memory_id = ?2 OR id = ?2)
+    WHERE workspace_id = ?1 AND tenant_id = ?3 AND (root_memory_id = ?2 OR id = ?2)
     ORDER BY version ASC
     """
 
-    Store.raw_query(sql, [workspace_id, root_id])
+    Store.raw_query(sql, [workspace_id, root_id, tenant_id])
   end
 
   @doc """

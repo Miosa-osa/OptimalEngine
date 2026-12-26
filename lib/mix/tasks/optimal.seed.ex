@@ -12,7 +12,8 @@ defmodule Mix.Tasks.Optimal.Seed do
 
       mix optimal.seed                    — default ~20 signals
       mix optimal.seed --reset            — wipe demo rows first, re-seed
-      mix optimal.seed --tenant sample      — target a specific tenant
+      mix optimal.seed --tenant sample      — target sample:default
+      mix optimal.seed --tenant sample --workspace sample:ops
 
   ## What gets created
 
@@ -23,45 +24,38 @@ defmodule Mix.Tasks.Optimal.Seed do
       query produces a navigable graph
     * 1 curated wiki page so `/api/wiki` has at least one example
 
-  Idempotent — re-running inserts fresh rows with unique ids unless
-  `--reset` is passed.
+  Each run appends new demo signals.
+  Use `--reset` to replace only demo signals in the selected workspace.
   """
 
   use Mix.Task
 
-  alias OptimalEngine.Store
-  alias OptimalEngine.Wiki
+  alias Mix.Optimal.WorkspaceImport, as: Import
   alias OptimalEngine.Wiki.Page
-
-  @demo_tag "demo-seed"
 
   @impl Mix.Task
   def run(args) do
+    {opts, rest} =
+      OptionParser.parse!(args, strict: [tenant: :string, workspace: :string, reset: :boolean])
+
+    if rest != [], do: Mix.raise("Usage: mix optimal.seed [--tenant id] [--workspace id] [--reset]")
     Mix.Task.run("app.start")
 
-    {parsed, _, _} =
-      OptionParser.parse(args, strict: [reset: :boolean, tenant: :string])
+    nodes = demo_nodes()
+    signals = signal_fixtures()
 
-    tenant = Keyword.get(parsed, :tenant, "default")
-    reset? = Keyword.get(parsed, :reset, false)
-
-    if reset?, do: wipe_demo_rows(tenant)
-
-    seed_nodes(tenant)
-    signals = seed_signals(tenant)
-    seed_entities(signals)
-    seed_chunks(signals, tenant)
-    seed_classifications(signals, tenant)
-    seed_cluster(signals, tenant)
-    seed_wiki_page(tenant)
-    seed_events(signals, tenant)
-
-    stats = count_rows(tenant)
+    {scope, stats} =
+      Import.run!(opts, "demo-seed", nodes, [wiki_page()], fn db ->
+        records = Enum.map(signals, &seed_signal(db, &1))
+        seed_cluster(db, records)
+        {counts(db), Enum.map(records, & &1.id)}
+      end)
 
     IO.puts("""
 
     Demo seed complete.
-      tenant:          #{tenant}
+      tenant:          #{scope.tenant}
+      workspace:       #{scope.workspace}
       nodes:           #{stats.nodes}
       signals:         #{stats.contexts}
       entities:        #{stats.entities}
@@ -70,22 +64,22 @@ defmodule Mix.Tasks.Optimal.Seed do
       intents:         #{stats.intents}
       clusters:        #{stats.clusters}
       events:          #{stats.events}
-      wiki pages:      #{stats.wiki}
-
-    Try:
-      mix optimal.rag "customer portal pricing"
-      mix optimal.wiki list
-      (enable the HTTP API and open the desktop at /graph, /workspace, /activity)
+      wiki pages:      1
     """)
   end
 
-  # ─── schema seeding ─────────────────────────────────────────────────────
+  defp counts(db) do
+    for table <- ~w(nodes contexts entities chunks classifications intents clusters events)a,
+        into: %{} do
+      [[n]] =
+        Import.query!(db, "SELECT COUNT(*) FROM #{table} WHERE tenant_id=?1 AND workspace_id=?2")
 
-  # Nodes with a parent/child hierarchy so the workspace explorer shows
-  # real depth. `parent` is a slug; the function resolves it to the parent's
-  # id on insert.
-  defp seed_nodes(tenant) do
-    nodes = [
+      {table, n}
+    end
+  end
+
+  defp demo_nodes do
+    [
       {"entity-company", "Example Company", "entity", nil, "internal"},
       {"team", "Team", "team", "entity-company", "internal"},
       {"product-customer-portal", "Customer Portal", "product", "entity-company", "internal"},
@@ -109,135 +103,123 @@ defmodule Mix.Tasks.Optimal.Seed do
       {"learning-research-library", "Research Library", "learning", "entity-company", "internal"},
       {"inbox", "Inbox", "context", nil, "internal"}
     ]
-
-    Enum.each(nodes, fn {slug, name, kind, parent_slug, style} ->
-      id = "#{tenant}:node:#{slug}"
-      parent_id = if parent_slug, do: "#{tenant}:node:#{parent_slug}", else: nil
-
-      Store.raw_query(
-        """
-        INSERT OR IGNORE INTO nodes (id, tenant_id, slug, name, kind, parent_id, path, style, metadata)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?3, ?7, ?8)
-        """,
-        [id, tenant, slug, name, kind, parent_id, style, Jason.encode!(%{tag: @demo_tag})]
-      )
-    end)
   end
 
-  defp seed_signals(tenant) do
-    signals = signal_fixtures()
+  # This command is often run in separate BEAM instances. A process-local
+  # counter would reuse a primary key in a later invocation.
+  defp new_id(slug),
+    do: "seed-#{slug}-#{Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)}"
 
-    Enum.map(signals, fn sig ->
-      id = "seed-#{sig.slug}-#{System.unique_integer([:positive])}"
-      uri = "optimal://nodes/#{sig.node}/signals/#{sig.slug}.md"
+  defp seed_signal(db, sig) do
+    id = new_id(sig.slug)
+    uri = "optimal://nodes/#{sig.node}/signals/#{sig.slug}.md"
 
-      Store.raw_query(
-        """
-        INSERT INTO contexts (
-          id, tenant_id, uri, type, path, title, l0_abstract, l1_overview,
-          content, genre, mode, signal_type, format, structure, node,
-          sn_ratio, entities, created_at, modified_at, metadata
-        )
-        VALUES (?1, ?2, ?3, 'signal', ?4, ?5, ?6, ?7, ?8, ?9, 'linguistic',
-                'inform', 'markdown', 'prose', ?10, 0.75, '[]',
-                datetime('now'), datetime('now'), ?11)
-        """,
-        [
-          id,
-          tenant,
-          uri,
-          uri,
-          sig.title,
-          sig.abstract,
-          sig.abstract,
-          sig.content,
-          sig.genre,
-          sig.node,
-          Jason.encode!(%{tag: @demo_tag})
-        ]
-      )
-
-      Map.put(sig, :id, id)
-    end)
-  end
-
-  defp seed_entities(signals) do
-    Enum.each(signals, fn sig ->
-      Enum.each(sig.entities, fn {name, type} ->
-        Store.raw_query(
-          "INSERT OR IGNORE INTO entities (context_id, name, type) VALUES (?1, ?2, ?3)",
-          [sig.id, name, type]
-        )
-      end)
-    end)
-  end
-
-  # Hierarchical decomposition at 4 scales — document → section → paragraph
-  # → sentence. Viewers can see how the engine breaks a signal down for
-  # embedding + retrieval at each granularity.
-  defp seed_chunks(signals, tenant) do
-    Enum.each(signals, fn sig ->
-      sentences =
-        sig.content
-        |> String.split(~r/\.\s+/, trim: true)
-        |> Enum.reject(&(&1 == ""))
-
-      doc_id = "#{sig.id}:doc"
-      sec_id = "#{sig.id}:sec:0"
-
-      # Scale 0: document
-      insert_chunk(doc_id, tenant, sig.id, nil, "document", sig.content)
-
-      # Scale 1: sections (one section for the demo; parent = document)
-      insert_chunk(sec_id, tenant, sig.id, doc_id, "section", sig.content)
-
-      # Scale 2: paragraphs under the section
-      Enum.with_index(sentences)
-      |> Enum.each(fn {s, i} ->
-        par_id = "#{sig.id}:par:#{i}"
-        insert_chunk(par_id, tenant, sig.id, sec_id, "paragraph", s <> ".")
-
-        # Scale 3: sentence under each paragraph
-        sen_id = "#{sig.id}:sen:#{i}"
-        insert_chunk(sen_id, tenant, sig.id, par_id, "sentence", s <> ".")
-      end)
-    end)
-  end
-
-  defp insert_chunk(chunk_id, tenant, signal_id, parent_id, scale, text) do
-    Store.raw_query(
+    Import.execute!(
+      db,
       """
-      INSERT OR IGNORE INTO chunks (id, tenant_id, signal_id, parent_id, scale, text, length_bytes)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+      INSERT INTO contexts (
+        tenant_id, workspace_id, id, uri, type, path, title, l0_abstract, l1_overview,
+        content, genre, mode, signal_type, format, structure, node,
+        sn_ratio, entities, created_at, modified_at, metadata
+      )
+      VALUES (?1, ?2, ?3, ?4, 'signal', ?4, ?5, ?6, ?6, ?7, ?8, 'linguistic',
+              'inform', 'markdown', 'prose', ?9, 0.75, '[]',
+              datetime('now'), datetime('now'), '{"tag":"demo-seed"}')
       """,
-      [chunk_id, tenant, signal_id, parent_id, scale, text, byte_size(text)]
+      [id, uri, sig.title, sig.abstract, sig.content, sig.genre, sig.node]
+    )
+
+    for {name, type} <- sig.entities do
+      Import.execute!(
+        db,
+        """
+        INSERT INTO entities (tenant_id, workspace_id, context_id, name, type)
+        VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(context_id, name) DO NOTHING
+        """,
+        [id, name, type]
+      )
+    end
+
+    doc = "#{id}:doc"
+    section = "#{id}:sec:0"
+    insert_chunk(db, id, doc, nil, "document", sig.content)
+    insert_chunk(db, id, section, doc, "section", sig.content)
+
+    sig.content
+    |> String.split(~r/\.\s+/, trim: true)
+    |> Enum.with_index()
+    |> Enum.each(fn {text, i} ->
+      insert_chunk(db, id, "#{id}:par:#{i}", section, "paragraph", text <> ".")
+      insert_chunk(db, id, "#{id}:sen:#{i}", "#{id}:par:#{i}", "sentence", text <> ".")
+    end)
+
+    Import.execute!(
+      db,
+      """
+      INSERT INTO classifications (tenant_id, workspace_id, chunk_id, mode, genre, signal_type, format, structure, sn_ratio, confidence)
+      VALUES (?1, ?2, ?3, 'linguistic', ?4, 'inform', 'markdown', 'prose', 0.75, 0.85)
+      """,
+      [doc, sig.genre]
+    )
+
+    Import.execute!(
+      db,
+      """
+      INSERT INTO intents (tenant_id, workspace_id, chunk_id, intent, confidence)
+      VALUES (?1, ?2, ?3, ?4, 0.80)
+      """,
+      [doc, Atom.to_string(intent_for_genre(sig.genre))]
+    )
+
+    Import.execute!(
+      db,
+      """
+      INSERT INTO events (tenant_id, workspace_id, principal, kind, target_uri, metadata)
+      VALUES (?1, ?2, 'system:demo-seed', 'ingest', ?3, ?4)
+      """,
+      ["optimal://contexts/#{id}", Jason.encode!(%{genre: sig.genre, node: sig.node, tag: db.tag})]
+    )
+
+    Map.put(sig, :id, id)
+  end
+
+  defp insert_chunk(db, signal_id, chunk_id, parent_id, scale, text) do
+    Import.execute!(
+      db,
+      """
+      INSERT INTO chunks (tenant_id, workspace_id, id, signal_id, parent_id, scale, text, length_bytes)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+      """,
+      [chunk_id, signal_id, parent_id, scale, text, byte_size(text)]
     )
   end
 
-  # Per-chunk classification + intent rows (schema keys on chunk_id, not
-  # context_id). We stamp only the document-scale chunk so the viewer has
-  # a signal-level classification to display.
-  defp seed_classifications(signals, tenant) do
-    Enum.each(signals, fn sig ->
-      doc_id = "#{sig.id}:doc"
-      intent = intent_for_genre(sig.genre)
+  defp seed_cluster(db, signals) do
+    members = Enum.filter(signals, &String.contains?(&1.content, "customer portal"))
 
-      Store.raw_query(
+    if members != [] do
+      id = new_id("cluster-customer-portal")
+
+      Import.execute!(
+        db,
         """
-        INSERT OR IGNORE INTO classifications (tenant_id, chunk_id, mode, genre, signal_type, format, structure, sn_ratio, confidence)
-        VALUES (?1, ?2, 'linguistic', ?3, 'inform', 'markdown', 'prose', 0.75, 0.85)
+        INSERT INTO clusters (tenant_id, workspace_id, id, theme, intent_dominant, member_count)
+        VALUES (?1, ?2, ?3, 'Customer Portal delivery + pricing', 'inform', ?4)
         """,
-        [tenant, doc_id, sig.genre]
+        [id, length(members)]
       )
 
-      Store.raw_query(
-        """
-        INSERT OR IGNORE INTO intents (tenant_id, chunk_id, intent, confidence)
-        VALUES (?1, ?2, ?3, 0.80)
-        """,
-        [tenant, doc_id, Atom.to_string(intent)]
-      )
-    end)
+      for sig <- members do
+        Import.execute!(
+          db,
+          """
+          INSERT INTO cluster_members (tenant_id, workspace_id, cluster_id, chunk_id, weight)
+          VALUES (?1, ?2, ?3, ?4, 0.85)
+          """,
+          [id, "#{sig.id}:doc"]
+        )
+      end
+    end
   end
 
   defp intent_for_genre("transcript"), do: :capture
@@ -247,64 +229,17 @@ defmodule Mix.Tasks.Optimal.Seed do
   defp intent_for_genre("note"), do: :inform
   defp intent_for_genre(_), do: :inform
 
-  # A single theme cluster spanning the customer portal-related signals so the
-  # workspace explorer shows cross-signal grouping at the wide-pass layer.
-  defp seed_cluster(signals, tenant) do
-    theme_signals =
-      Enum.filter(signals, fn s -> String.contains?(s.content, "customer portal") end)
-
-    if theme_signals != [] do
-      cluster_id = "seed-cluster-customer-portal-#{System.unique_integer([:positive])}"
-
-      Store.raw_query(
-        """
-        INSERT OR IGNORE INTO clusters (id, tenant_id, theme, intent_dominant, member_count)
-        VALUES (?1, ?2, 'Customer Portal delivery + pricing', 'inform', ?3)
-        """,
-        [cluster_id, tenant, length(theme_signals)]
-      )
-
-      Enum.each(theme_signals, fn s ->
-        Store.raw_query(
-          """
-          INSERT OR IGNORE INTO cluster_members (tenant_id, cluster_id, chunk_id, weight)
-          VALUES (?1, ?2, ?3, 0.85)
-          """,
-          [tenant, cluster_id, "#{s.id}:doc"]
-        )
-      end)
-    end
-  end
-
-  # Ingest events so the /activity log has real entries to display.
-  defp seed_events(signals, tenant) do
-    Enum.each(signals, fn sig ->
-      Store.raw_query(
-        """
-        INSERT INTO events (tenant_id, principal, kind, target_uri, metadata)
-        VALUES (?1, 'system:demo-seed', 'ingest', ?2, ?3)
-        """,
-        [
-          tenant,
-          "optimal://contexts/#{sig.id}",
-          Jason.encode!(%{genre: sig.genre, node: sig.node, tag: @demo_tag})
-        ]
-      )
-    end)
-  end
-
-  defp seed_wiki_page(tenant) do
+  defp wiki_page do
     slug = "customer-portal-pricing-decision"
 
-    page = %Page{
-      tenant_id: tenant,
+    %Page{
       slug: slug,
       audience: "default",
       version: 1,
       frontmatter: %{
         "slug" => slug,
         "title" => "Customer Portal pricing decision",
-        "tag" => @demo_tag
+        "tag" => "demo-seed"
       },
       body: """
       ## Summary
@@ -319,8 +254,6 @@ defmodule Mix.Tasks.Optimal.Seed do
       last_curated: DateTime.utc_now() |> DateTime.to_iso8601(),
       curated_by: "deterministic:demo-seed"
     }
-
-    Wiki.put(page)
   end
 
   # ─── fixtures ───────────────────────────────────────────────────────────
@@ -685,87 +618,5 @@ defmodule Mix.Tasks.Optimal.Seed do
         ]
       }
     ]
-  end
-
-  # ─── housekeeping ───────────────────────────────────────────────────────
-
-  defp wipe_demo_rows(tenant) do
-    # Downstream tables (chunks, classifications, intents, cluster_members,
-    # entities, processor_runs) cascade off the seed context ids. We collect
-    # the demo context ids first, then delete from the dependent tables, then
-    # finally delete the contexts + nodes + wiki + events themselves.
-    {:ok, ids} =
-      Store.raw_query(
-        "SELECT id FROM contexts WHERE tenant_id = ?1 AND json_extract(metadata, '$.tag') = ?2",
-        [tenant, @demo_tag]
-      )
-
-    ids = Enum.map(ids || [], fn [id] -> id end)
-
-    for id <- ids do
-      Store.raw_query("DELETE FROM entities WHERE context_id = ?1", [id])
-      Store.raw_query("DELETE FROM chunks WHERE signal_id = ?1", [id])
-      Store.raw_query("DELETE FROM processor_runs WHERE context_id = ?1", [id])
-    end
-
-    # Classifications / intents / cluster_members key on chunk_id; once
-    # chunks are gone their cascade triggers handle it in schema-declared
-    # FKs, but SQLite may not be running with foreign_keys=ON, so be explicit.
-    Store.raw_query(
-      """
-      DELETE FROM classifications WHERE chunk_id LIKE 'seed-%:doc'
-      """,
-      []
-    )
-
-    Store.raw_query("DELETE FROM intents WHERE chunk_id LIKE 'seed-%:doc'", [])
-    Store.raw_query("DELETE FROM cluster_members WHERE chunk_id LIKE 'seed-%:doc'", [])
-    Store.raw_query("DELETE FROM clusters WHERE id LIKE 'seed-cluster-%'", [])
-
-    Store.raw_query(
-      "DELETE FROM contexts WHERE tenant_id = ?1 AND json_extract(metadata, '$.tag') = ?2",
-      [tenant, @demo_tag]
-    )
-
-    Store.raw_query(
-      "DELETE FROM nodes WHERE tenant_id = ?1 AND json_extract(metadata, '$.tag') = ?2",
-      [tenant, @demo_tag]
-    )
-
-    Store.raw_query(
-      "DELETE FROM wiki_pages WHERE tenant_id = ?1 AND json_extract(frontmatter, '$.tag') = ?2",
-      [tenant, @demo_tag]
-    )
-
-    Store.raw_query(
-      "DELETE FROM events WHERE tenant_id = ?1 AND json_extract(metadata, '$.tag') = ?2",
-      [tenant, @demo_tag]
-    )
-  end
-
-  defp count_rows(tenant) do
-    %{
-      nodes: count(tenant, "SELECT COUNT(*) FROM nodes WHERE tenant_id = ?1"),
-      contexts: count(tenant, "SELECT COUNT(*) FROM contexts WHERE tenant_id = ?1"),
-      entities:
-        count(tenant, """
-        SELECT COUNT(*) FROM entities e
-        JOIN contexts c ON c.id = e.context_id
-        WHERE c.tenant_id = ?1
-        """),
-      chunks: count(tenant, "SELECT COUNT(*) FROM chunks WHERE tenant_id = ?1"),
-      classifications: count(tenant, "SELECT COUNT(*) FROM classifications WHERE tenant_id = ?1"),
-      intents: count(tenant, "SELECT COUNT(*) FROM intents WHERE tenant_id = ?1"),
-      clusters: count(tenant, "SELECT COUNT(*) FROM clusters WHERE tenant_id = ?1"),
-      events: count(tenant, "SELECT COUNT(*) FROM events WHERE tenant_id = ?1"),
-      wiki: count(tenant, "SELECT COUNT(*) FROM wiki_pages WHERE tenant_id = ?1")
-    }
-  end
-
-  defp count(tenant, sql) do
-    case Store.raw_query(sql, [tenant]) do
-      {:ok, [[n]]} when is_integer(n) -> n
-      _ -> 0
-    end
   end
 end

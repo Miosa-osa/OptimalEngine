@@ -22,7 +22,6 @@ defmodule OptimalEngine.Sync.SchedulerRetryTest do
       for key <- [:store_call_timeout_ms, :sync_install_retry_ms],
           do: {key, Application.get_env(:optimal_engine, key)}
 
-    Application.put_env(:optimal_engine, :store_call_timeout_ms, 300)
     Application.put_env(:optimal_engine, :sync_install_retry_ms, 200)
 
     on_exit(fn ->
@@ -37,25 +36,44 @@ defmodule OptimalEngine.Sync.SchedulerRetryTest do
   end
 
   test "a capture install that fails on a busy Store is retried until it succeeds" do
+    scheduler = Process.whereis(OptimalEngine.Sync.Scheduler)
+    # Finish the normal boot install before dropping the test trigger.
+    :sys.get_state(scheduler, 15_000)
     :ok = Store.raw_execute("DROP TRIGGER IF EXISTS #{@trigger}", [])
     refute trigger?()
 
     parent = self()
+    release = make_ref()
+    normal_timeout = Store.call_timeout()
 
     holder =
       Task.async(fn ->
         Store.transaction(
           fn _txn ->
-            send(parent, :holding)
-            Process.sleep(1_500)
-            {:ok, :released}
+            send(parent, {:holding, self()})
+
+            receive do
+              ^release -> {:ok, :released}
+            after
+              8_000 -> {:error, :release_timeout}
+            end
           end,
           10_000
         )
       end)
 
-    assert_receive :holding, 2_000
-    send(Process.whereis(OptimalEngine.Sync.Scheduler), :install)
+    assert_receive {:holding, writer}, 2_000
+    # The injected timeout belongs to the blocked install. Wait for that
+    # message to finish, then release the writer before probing recovery.
+    try do
+      Application.put_env(:optimal_engine, :store_call_timeout_ms, 300)
+      send(scheduler, :install)
+      :sys.get_state(scheduler, 5_000)
+    after
+      Application.put_env(:optimal_engine, :store_call_timeout_ms, normal_timeout)
+      send(writer, release)
+    end
+
     assert {:ok, :released} = Task.await(holder, 10_000)
 
     assert eventually(&trigger?/0, 5_000), "the capture trigger was not reinstalled"

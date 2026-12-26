@@ -402,6 +402,19 @@ defmodule OptimalEngine.Imports.NotionTest do
     {:ok, _} = import!(ctx, Fixture.export(), workspace: ws)
     {:ok, _} = import!(ctx, Fixture.zip(theirs), workspace: ws, tenant_id: other)
 
+    # Both exports contain some byte-identical pages. Each context must
+    # reference its own tenant's archived source, even for the shared bytes.
+    assert {:ok, [[0]]} =
+             Store.raw_query(
+               """
+               SELECT count(*) FROM contexts c
+               LEFT JOIN source_packages p ON p.id = json_extract(c.metadata, '$.source_package_id')
+                 AND p.workspace_id = c.workspace_id AND p.tenant_id = c.tenant_id
+               WHERE c.workspace_id = ?1 AND p.id IS NULL
+               """,
+               [ws]
+             )
+
     ours_before = links.(ours_handbook, ctx.tenant)
     theirs_before = links.(their_handbook, other)
     assert length(ours_before) == 2 and length(theirs_before) == 2

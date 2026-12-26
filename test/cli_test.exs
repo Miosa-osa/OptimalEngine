@@ -34,6 +34,26 @@ defmodule OptimalEngine.CLITest do
     end
   end
 
+  test "memory commands keep workspace selectors out of the evidence and search text" do
+    args = ["New policy", "-w", "org:west", "--title", "Update"]
+
+    assert CLI.memory_steps("aware", args) == [
+             {"ingest", args},
+             {"search", ["New policy", "--workspace", "org:west", "--limit", "5"]},
+             {"remember", ["Signal: New policy", "--workspace", "org:west", "--force"]}
+           ]
+
+    for name <- ~w(note lesson decision task close) do
+      assert [{"remember", [content, "--workspace=org:west"]}] =
+               CLI.memory_steps(name, ["Keep the draft", "--workspace=org:west"])
+
+      assert String.ends_with?(content, ": Keep the draft")
+    end
+
+    assert {:error, _} = CLI.memory_steps("aware", ["test", "--workspace"])
+    assert {:error, _} = CLI.memory_steps("close", ["--workspace", "org:west"])
+  end
+
   test "resolves compatibility aliases" do
     assert {:ok, "reality-check", Mix.Tasks.Optimal.RealityCheck} =
              CLI.resolve_subcommand("reality_check")

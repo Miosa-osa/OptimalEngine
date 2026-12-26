@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Library | Optimal Engine</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/library/app.css" />
+    <script defer src="/library/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="mark" aria-hidden="true"></span> Optimal Engine <span class="dim">/</span> Library
+      </div>
+      <div id="toolbar"></div>
+    </header>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <main id="page">
+      <section class="entry">
+        <div>
+          <p class="eyebrow">On this computer</p>
+          <h1>Open a project.</h1>
+          <p>Find a passage, check the original and review changes before anyone else sees them.</p>
+          <ol class="flow">
+            <li>Capture a note</li>
+            <li>Review a variation</li>
+            <li>Share a copy</li>
+          </ol>
+        </div>
+        <form method="post" id="login" class="panel" autocomplete="off">
+          <label
+            >Workspace ID<input
+              type="text"
+              name="workspace"
+              placeholder="tenant:workspace"
+              required
+              spellcheck="false"
+              maxlength="256"
+          /></label>
+          <label
+            >Library<select name="visibility">
+              <option value="private">Private</option>
+              <option value="team">Team</option>
+            </select></label
+          >
+          <label
+            >Scoped API key<input
+              required
+              name="token"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+          /></label>
+          <small
+            >Use your own workspace key. It stays in this tab until you close the library or reload.</small
+          >
+          <div class="stack compact">
+            <label for="project">Project</label>
+            <input
+              id="project"
+              name="project"
+              placeholder="Enter a slug or find a project"
+              required
+              spellcheck="false"
+              pattern="[a-z0-9]+(-[a-z0-9]+)*"
+              maxlength="96"
+            />
+            <button type="button" id="find-projects">Find projects</button>
+          </div>
+          <button type="submit" class="primary">Open library</button>
+        </form>
+      </section>
+      <noscript>Enable JavaScript to open the local library.</noscript>
+    </main>
+    <footer>Optimal Engine <span>Local library &nbsp; / &nbsp; Manual sharing only</span></footer>
+  </body>
+</html>

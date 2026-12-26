@@ -319,6 +319,40 @@ class RouteMappingTests(CliTestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.fake.requests[0]['path'], path)
 
+    def test_library_commands(self):
+        ws = 'default:sales'
+        opts = ['--workspace', ws, '--project', 'operations']
+        scope = {'workspace': ws, 'project': 'operations', 'visibility': 'private'}
+        self.check(['library', 'projects', '--workspace', ws, '--after', 'billing'], 'GET',
+                   '/api/library/projects', {'workspace': ws, 'visibility': 'private', 'after': 'billing'})
+        self.check(['library', 'list', *opts], 'GET', '/api/library/documents', scope)
+        self.check(['library', 'search', 'new guidelines', *opts], 'GET', '/api/library/search',
+                   dict(scope, q='new guidelines'))
+        self.check(['library', 'open', 'rev_a', '--section', '3', *opts], 'GET',
+                   '/api/library/revisions/rev_a', dict(scope, section='3'))
+        self.check(['library', 'history', 'doc_x', *opts], 'GET', '/api/library/history/doc_x', scope)
+        self.check(['library', 'terms', 'Dispatch', *opts], 'GET', '/api/library/terms',
+                   dict(scope, label='Dispatch'))
+        self.check(['library', 'graph', 'term_x', *opts], 'GET', '/api/library/graph',
+                   dict(scope, id='term_x'))
+        self.check(['library', 'status', '--visibility', 'team', *opts], 'GET', '/api/library/status',
+                   dict(scope, visibility='team'))
+        self.check(['library', 'capture', 'A note', '--request-id', 'r1', '--title', 'Title',
+                    '--source', 'voice/1', '--origin', 'voice', *opts], 'POST', '/api/library/capture',
+                   body=dict(scope, title='Title', source='voice/1', type='note', origin='voice', content='A note', request_id='r1'))
+
+    def test_library_preserves_transcript_and_selects_mode(self):
+        scope = ["--workspace", "default:sales", "--project", "dispatch"]
+        capture = ["library", "capture", "-", "--request-id", "ingest1",
+                   "--source", "voice/2", "--title", "Title", "--origin", "voice", *scope]
+        transcript = "First line.\r\nSecond line.\n\n"
+        self.check(capture, "POST", "/api/library/capture",
+                   body={"content": transcript}, stdin=transcript)
+        bad = self.run_cli(*capture, stdin="binary\x00text")
+        self.assertNotEqual(bad.returncode, 0)
+        self.check(["library", "search", "new guidelines", "--mode", "hybrid", *scope],
+                   "GET", "/api/library/search", {"mode": "hybrid"})
+
     def test_retrieval_commands(self):
         ws = 'default:sales'
         self.check(['search', 'pricing & terms', ws, '-n', '3'], 'GET', '/api/search',
@@ -663,6 +697,10 @@ class ConfigTests(CliTestCase):
     def test_usage_errors(self):
         self.engine()
         for args in [['search'], ['bogus'], ['search', 'x', '--nope'], ['-n', 'ten', 'search', 'x'],
+                     ['remember', 'x', '-w', 'west', '--workspace', 'east'],
+                     ['remember', 'x', '--workspace='], ['remember', 'x', '-w', '--force'],
+                     ['library', 'projects', '-w', 'west', '--project', 'a'],
+                     ['library', 'list', '-w', 'west', '--project', 'a', '--project', 'b'],
                      ['loops', 'close', '../x'], ['authority', 'decide'], ['init'], ['chain'],
                      ['chain', '../x'], ['viability', 'history', '--days', 'ten'], ['analyses', 'run'],
                      ['analyses', 'run', '../x'], ['analytics', 'query'], ['analytics', 'query', 'contexts'],
@@ -727,6 +765,16 @@ class AuthAndSecrecyTests(CliTestCase):
         for char in ['\x9b', '\u2028', '\x85', '\u2029']:
             self.assertNotIn(char, result.stderr)
         self.assertIn('a?b?c?d?e', result.stderr)
+
+    def test_unregistered_workspace_explains_how_to_find_the_id_without_retrying(self):
+        self.env['OPTIMAL_ENGINE_API_KEY'] = KEY
+        self.fake.routes[('POST', '/api/ingest')] = (404, {'error': 'workspace_not_registered'})
+        result = self.run_cli('capture', 'Supplier renewal', 'personal')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('HTTP 404 from POST /api/ingest: workspace_not_registered', result.stderr)
+        self.assertIn('optimal workspaces', result.stderr)
+        self.assertIn('workspace ID', result.stderr)
+        self.assertEqual(len(self.fake.requests), 1)
 
     def test_workspace_required(self):
         self.env['OPTIMAL_ENGINE_API_KEY'] = KEY

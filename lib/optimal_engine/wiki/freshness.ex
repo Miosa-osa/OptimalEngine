@@ -66,10 +66,10 @@ defmodule OptimalEngine.Wiki.Freshness do
   def cited?(%Page{} = page) do
     sql = """
     SELECT COUNT(*) FROM citations
-    WHERE wiki_slug = ?1 AND wiki_audience = ?2 AND tenant_id = ?3
+    WHERE wiki_slug = ?1 AND wiki_audience = ?2 AND tenant_id = ?3 AND workspace_id = ?4
     """
 
-    case RawStore.raw_query(sql, [page.slug, page.audience, page.tenant_id]) do
+    case RawStore.raw_query(sql, [page.slug, page.audience, page.tenant_id, page.workspace_id]) do
       {:ok, [[count]]} when is_integer(count) and count > 0 -> true
       _ -> false
     end
@@ -113,34 +113,50 @@ defmodule OptimalEngine.Wiki.Freshness do
   def has_new_signals?(%Page{last_curated: nil}), do: true
 
   def has_new_signals?(%Page{} = page) do
+    query("SELECT 1 FROM contexts ctx " <> new_signal_filter() <> " LIMIT 1", page) != []
+  end
+
+  @doc false
+  def new_material(%Page{} = page, limit) when is_integer(limit) and limit > 0 do
     sql = """
-    SELECT COUNT(*)
-    FROM contexts ctx
-    WHERE ctx.node IN (
-      SELECT DISTINCT ctx2.node
-      FROM contexts ctx2
-      JOIN chunks ch  ON ch.signal_id = ctx2.id
-      JOIN citations  cit ON cit.chunk_id = ch.id
-      WHERE cit.wiki_slug     = ?1
-        AND cit.wiki_audience = ?2
-        AND cit.tenant_id     = ?3
-    )
-    AND datetime(ctx.created_at) > datetime(?4)
-    AND ctx.workspace_id = ?5
-    LIMIT 1
+    SELECT ch.id, ch.text, ctx.node
+    FROM contexts ctx JOIN chunks ch ON ch.signal_id = ctx.id
+      AND ch.tenant_id = ctx.tenant_id AND ch.workspace_id = ctx.workspace_id
+    #{new_signal_filter()}
+      AND ch.scale = 'paragraph'
+    ORDER BY ctx.created_at, ch.id LIMIT ?6
     """
 
+    query(sql, page, [limit])
+  end
+
+  defp new_signal_filter do
+    """
+    WHERE ctx.tenant_id = ?3 AND ctx.workspace_id = ?5 AND datetime(ctx.created_at) > datetime(?4)
+      AND ctx.node IN (
+        SELECT prev.node FROM contexts prev
+        JOIN chunks src ON src.signal_id = prev.id
+        JOIN citations cit ON cit.chunk_id = src.id
+        WHERE cit.wiki_slug = ?1 AND cit.wiki_audience = ?2
+          AND cit.tenant_id = ?3 AND cit.workspace_id = ?5
+          AND src.tenant_id = ?3 AND src.workspace_id = ?5
+          AND prev.tenant_id = ?3 AND prev.workspace_id = ?5
+      )
+    """
+  end
+
+  defp query(sql, page, extra \\ []) do
     params = [
       page.slug,
       page.audience,
       page.tenant_id,
       page.last_curated,
-      page.workspace_id
+      page.workspace_id | extra
     ]
 
     case RawStore.raw_query(sql, params) do
-      {:ok, [[count]]} when count > 0 -> true
-      _ -> false
+      {:ok, rows} -> rows
+      _ -> []
     end
   end
 end

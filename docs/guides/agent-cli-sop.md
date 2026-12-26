@@ -42,7 +42,7 @@ Add explicit Nodes:
 mix optimal.setup my-workspace \
   --node project:launch-plan:"Launch Plan" \
   --node person:founder:"Founder" \
-  --node operational:weekly-review:"Weekly Review"
+  --node operation:weekly-review:"Weekly Review"
 ```
 
 Inspect the result:

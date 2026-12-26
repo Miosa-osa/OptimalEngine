@@ -27,8 +27,8 @@ defmodule Mix.Tasks.Optimal.Bootstrap do
 
   @impl Mix.Task
   def run(args) do
-    {parsed, _, _} =
-      OptionParser.parse(args, strict: [workspace: :string, skip_seed: :boolean])
+    {parsed, []} =
+      OptionParser.parse!(args, strict: [workspace: :string, skip_seed: :boolean])
 
     workspace = Keyword.get(parsed, :workspace, "sample-workspace")
     skip_seed? = Keyword.get(parsed, :skip_seed, false)
@@ -42,7 +42,8 @@ defmodule Mix.Tasks.Optimal.Bootstrap do
     unless skip_seed? do
       if File.dir?(workspace) do
         step("ingest #{workspace}/", fn ->
-          Mix.Task.rerun("optimal.ingest_workspace", [workspace, "--reset"])
+          # Re-running setup must leave imports from other folders intact.
+          Mix.Task.rerun("optimal.ingest_workspace", [workspace])
           true
         end)
       else

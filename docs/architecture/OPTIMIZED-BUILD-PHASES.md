@@ -4,15 +4,8 @@
 
 # Dependency Build Sequence
 
-This document defines the build order for Optimal Engine.
-
-For how outside reference systems are absorbed into this build sequence, see
-[`REFERENCE-ADOPTION-BUILD-PLAN.md`](REFERENCE-ADOPTION-BUILD-PLAN.md).
-
-The important point is not the number of phases. The build should have exactly
-as many gates as the dependency structure requires. Complexity is acceptable
-when it has a job. The risk is not complexity; the risk is building surfaces,
-tables, or agents before the lifecycle underneath them exists.
+This plan records the original dependency order.
+See the [implementation map](ARCHITECTURE-COVERAGE-MATRIX.md) for the current code and tests behind each step.
 
 ## Build Principle
 

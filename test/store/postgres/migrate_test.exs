@@ -36,6 +36,10 @@ defmodule OptimalEngine.Store.Postgres.MigrateTest do
     statements = [
       "INSERT INTO tenants (id, name) VALUES ('acme', 'Acme')",
       "INSERT INTO workspaces (id, tenant_id, slug, name) VALUES ('acme:ops', 'acme', 'ops', 'Ops')",
+      "INSERT INTO library_spaces (id,tenant_id,organization_id,workspace_id,project,owner,classification,visibility) VALUES ('ls1','default','default','default','ops','user:migrate','internal','private')",
+      "INSERT INTO library_documents (id,space_id,source_key,title,kind,master_id,reference_id,metadata,created_at) VALUES ('ld1','ls1','migrated','Launch','note','lr1','lr1','{}','2026-10-01T09:00:00Z')",
+      "INSERT INTO library_revisions (id,document_id,branch,branch_key,seq,content,digest,evidence,actor,recorded_at,effective_at,indexed) VALUES ('lr1','ld1','Master','master',1,'launch','h1','[]','user:migrate','2026-10-01T09:00:00Z','2026-10-01T09:00:00Z',1)",
+      "INSERT INTO library_sections (id,revision_id,section_no,title,content) VALUES ('lsn1','lr1',1,'Order','launch')",
       "UPDATE sync_identity SET replica_id = 'replica-from-sqlite' WHERE id = 1",
       """
       INSERT INTO contexts (id, uri, type, title, content, node, sn_ratio, metadata, workspace_id, tenant_id, created_at, modified_at)
@@ -113,10 +117,11 @@ defmodule OptimalEngine.Store.Postgres.MigrateTest do
     assert byte_size(report.snapshot.sha256) == 64
     assert report.parity.workspaces >= 2
     assert report.parity.queries == 20 * report.parity.workspaces
-    assert report.full_text == ["contexts_fts", "memories_fts"]
+    assert report.full_text == ["contexts_fts", "library_fts", "memories_fts"]
     refute inspect(report) =~ "postgres://"
 
     rows = Map.new(report.tables, &{&1.table, &1.rows})
+    assert rows["library_sections"] == 1
     assert rows["contexts"] == 3
     assert rows["entities"] == 2
     assert rows["graph_edges"] == 2
@@ -155,6 +160,8 @@ defmodule OptimalEngine.Store.Postgres.MigrateTest do
             {"contexts_fts", "JOIN contexts c ON c.id = contexts_fts.id",
              ~s("launch" OR "platform")},
             {"contexts_fts", "JOIN contexts c ON c.id = contexts_fts.id", ~s("cafe" OR "go-live")},
+            {"library_fts", "JOIN library_sections c ON c.ordinal = library_fts.rowid",
+             ~s("launch")},
             {"memories_fts", "JOIN memories c ON c.rowid = memories_fts.rowid",
              ~s("run" OR "connect")}
           ] do

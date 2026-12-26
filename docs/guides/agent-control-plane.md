@@ -96,8 +96,15 @@ This protects command routing for the named wrapper paths; it does not attest a 
 
 ### Finding 6: code CI versus control-plane CI
 
-The dedicated [agent-control-plane workflow](../../.github/workflows/agent-control-plane.yml) runs the authority validator, adversarial structural tests, and authenticated wrapper routing regressions.
-The ordinary [Engine CI workflow](../../.github/workflows/ci.yml) compiles, checks formatting and release version, and runs the application suite.
+[MIOSA CI](../../.miosa/automations.yml) checks pushes on Forge.
+Its `agent-control-plane` workflow runs the authority validator, structural tests, review evaluator, wrapper and CLI regressions.
+Separate workflows cover the two Elixir test partitions, formatting, compilation, the release contract, API reference, client archives and MCP.
+
+Match each result to the pull request's current head SHA.
+Verify mirror status and required checks separately on GitHub.
+A pushed branch alone establishes neither approval nor deployment.
+
+The following GitHub Actions links document historical runs.
 [Engine CI run 34276397493](https://github.com/Miosa-osa/OptimalEngine/actions/runs/34276397493) passed 2,022 tests on Elixir 1.17.3 / OTP 26.2 for commit `cd6b489dfef18814bcd1acde521f563d9592b3b0`.
 The merged main commit `51b6f86` also passed [application CI run 34277536190](https://github.com/Miosa-osa/OptimalEngine/actions/runs/34277536190) and [authority run 34277536230](https://github.com/Miosa-osa/OptimalEngine/actions/runs/34277536230).
 These are build-specific results, not standing claims that future commits or every deployment are green.

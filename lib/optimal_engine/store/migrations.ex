@@ -37,6 +37,9 @@ defmodule OptimalEngine.Store.Migrations do
   no-op, so a migration cannot turn foreign keys off for a table rebuild. No
   migration may use `PRAGMA`, `VACUUM`, `ATTACH` or `DETACH`
   (test/store/failing_migration_test.exs checks every statement).
+  The runner for the source package rebuild changes enforcement on its
+  private connection outside the transaction, verifies references before
+  committing and restores the connection setting even after rollback.
 
   ## Contract with `OptimalEngine.Store.SQLite.open_and_migrate/2`
 
@@ -158,12 +161,78 @@ defmodule OptimalEngine.Store.Migrations do
       migration_sync_peer_remote_workspace(),
       migration_sync_peer_home(),
       migration_sync_holds(),
-      migration_ledger_redaction()
+      migration_ledger_redaction(),
+      OptimalEngine.Library.Schema.migration(),
+      OptimalEngine.Library.Schema.semantic_migration(),
+      migration_workspace_wiki(),
+      OptimalEngine.Store.SourcePackageScope.migration(),
+      {99, "tenant-scoped chunk embedding windows",
+       [
+         {"idx_chunks_tenant_workspace_id",
+          "CREATE INDEX IF NOT EXISTS idx_chunks_tenant_workspace_id ON chunks(tenant_id, workspace_id, id)"}
+       ]}
     ]
 
     # A failing-migration test release appends one migration that fails on
     # purpose (OptimalEngine.Store.FailingMigration); every other build adds none.
     migrations ++ OptimalEngine.Store.FailingMigration.migrations(migrations)
+  end
+
+  # A slug like "workspace-tree" is local to a workspace. The composite key is
+  # also the replication identity, so peers need to upgrade together.
+  @workspace_wiki_version 97
+  defp migration_workspace_wiki do
+    {@workspace_wiki_version, "scope wiki versions and their citations to a workspace",
+     [
+       {"wiki_pages_scoped",
+        """
+        CREATE TABLE wiki_pages_scoped (
+          tenant_id TEXT NOT NULL,
+          slug TEXT NOT NULL,
+          audience TEXT NOT NULL DEFAULT 'default',
+          version INTEGER NOT NULL DEFAULT 1,
+          frontmatter TEXT NOT NULL DEFAULT '{}',
+          body TEXT NOT NULL,
+          last_curated TEXT NOT NULL DEFAULT (datetime('now')),
+          curated_by TEXT,
+          workspace_id TEXT NOT NULL DEFAULT 'default',
+          PRIMARY KEY (tenant_id, workspace_id, slug, audience, version)
+        )
+        """},
+       {"copy_wiki_pages",
+        """
+        INSERT INTO wiki_pages_scoped (tenant_id, workspace_id, slug, audience, version, frontmatter, body, last_curated, curated_by)
+        SELECT tenant_id, workspace_id, slug, audience, version, frontmatter, body, last_curated, curated_by
+        FROM wiki_pages
+        """},
+       {"drop_unscoped_wiki", "DROP TABLE wiki_pages"},
+       {"rename_scoped_wiki", "ALTER TABLE wiki_pages_scoped RENAME TO wiki_pages"},
+       {"idx_wiki_pages_ws_slug",
+        "CREATE INDEX idx_wiki_pages_ws_slug ON wiki_pages(workspace_id, slug)"},
+       {"idx_wiki_pages_tenant_slug",
+        "CREATE INDEX idx_wiki_pages_tenant_slug ON wiki_pages(tenant_id, slug)"},
+       # The old curator omitted workspace_id. Only move a defaulted link
+       # when its page and chunk agree on the same owning workspace.
+       {"data: restore wiki citation workspaces",
+        """
+        UPDATE citations AS ci SET workspace_id = ch.workspace_id
+        FROM chunks AS ch
+        WHERE ci.chunk_id = ch.id AND ci.tenant_id = ch.tenant_id
+          AND ci.workspace_id = 'default' AND ch.workspace_id <> 'default'
+          AND EXISTS (
+            SELECT 1 FROM wiki_pages w WHERE w.tenant_id = ci.tenant_id
+              AND w.workspace_id = ch.workspace_id AND w.slug = ci.wiki_slug
+              AND w.audience = ci.wiki_audience
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM wiki_pages w WHERE w.tenant_id = ci.tenant_id
+              AND w.workspace_id = 'default' AND w.slug = ci.wiki_slug
+              AND w.audience = ci.wiki_audience
+          )
+        """},
+       {"idx_citations_scope",
+        "CREATE INDEX idx_citations_scope ON citations(tenant_id, workspace_id, wiki_slug, wiki_audience, chunk_id)"}
+     ]}
   end
 
   # The floor a pull judges this Engine's own changes against: its ledger head at
@@ -196,7 +265,7 @@ defmodule OptimalEngine.Store.Migrations do
   # column the older one did not send as it was. A migration that renames,
   # retypes or drops a replicated column, or changes what a value means, is not
   # listed: Engines on either side of it pause until both run it.
-  @sync_bridgeable [91, 92, 93, 94]
+  @sync_bridgeable [91, 92, 93, 94, 95, 96]
 
   @doc "Whether two Engines either side of migration `version` can still sync."
   @spec sync_bridgeable?(integer()) :: boolean()
@@ -2054,12 +2123,7 @@ defmodule OptimalEngine.Store.Migrations do
       Logger.info("[Migrations] Applying #{pad(version)} — #{description}")
       started = System.monotonic_time(:millisecond)
 
-      outcome =
-        in_transaction(db, version, fn ->
-          Enum.each(statements, fn {label, sql} -> execute_step(db, version, label, sql) end)
-          after_apply(db, version)
-          record_migration!(db, version, description)
-        end)
+      outcome = apply_version(db, version, description, statements)
 
       elapsed = System.monotonic_time(:millisecond) - started
 
@@ -2073,6 +2137,20 @@ defmodule OptimalEngine.Store.Migrations do
     end)
 
     :ok
+  end
+
+  defp apply_version(db, 98, description, statements) do
+    OptimalEngine.Store.SourcePackageScope.rebuild(db, statements, fn ->
+      record_migration!(db, 98, description)
+    end)
+  end
+
+  defp apply_version(db, version, description, statements) do
+    in_transaction(db, version, fn ->
+      Enum.each(statements, fn {label, sql} -> execute_step(db, version, label, sql) end)
+      after_apply(db, version)
+      record_migration!(db, version, description)
+    end)
   end
 
   # A data step (a statement whose label starts with `data:`) logs how many rows

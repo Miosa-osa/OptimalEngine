@@ -50,6 +50,10 @@ config :optimal_engine, :session, llm_summary: false, llm_extraction: false
 # every test's connector rows in the background.
 config :optimal_engine, :pull_scheduler, enabled: false
 
+# The full quality pass runs explicitly in DataQualitySchedulerTest. A timer
+# could otherwise sample unrelated tests while they hold locks to model outages.
+config :optimal_engine, :data_quality_scheduler_enabled, false
+
 # The credential broker the connector tests stand up behind the HTTP mock.
 config :optimal_engine, :credential_broker_hosts, ["connect.example.com", "api.miosa.ai"]
 

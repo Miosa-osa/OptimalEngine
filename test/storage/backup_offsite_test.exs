@@ -171,6 +171,7 @@ defmodule OptimalEngine.Storage.BackupOffsiteTest do
 
     assert {:ok, again} = Backup.restore_offsite(info.id, data_dir: data_dir)
     assert row_counts(again.target) == before
+    assert row_counts(again.archived) == before
   end
 
   test "a restore refuses a target it was not given", %{backing: backing} do

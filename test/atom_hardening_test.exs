@@ -415,6 +415,29 @@ defmodule OptimalEngine.AtomHardeningTest do
   end
 
   describe "POST /api/nodes" do
+    test "the HTTP write keeps the selected parent and type and rejects invalid references" do
+      slug = never_seen("group")
+      create = fn attrs -> request(:post, "/api/nodes", attrs) end
+      parent = %{slug: slug, name: "Parent", kind: "team"}
+      assert %{"id" => parent_id} = Jason.decode!(create.(parent).resp_body)
+      child = %{slug: "#{slug}-child", name: "Child", kind: "project", parent_id: parent_id}
+
+      assert %{"id" => id, "node_type_id" => type, "parent_id" => ^parent_id} =
+               Jason.decode!(create.(child).resp_body)
+
+      assert is_binary(type)
+      assert create.(Map.put(parent, :parent_id, id)).status == 422
+      assert create.(%{child | parent_id: "missing"}).status == 422
+      assert create.(Map.put(child, :node_type_id, "missing")).status == 422
+      assert create.(Map.put(child, :node_type_id, %{})).status == 400
+
+      assert {:ok, [[^parent_id, ^type]]} =
+               Store.raw_query(
+                 "SELECT parent_id, node_type_id FROM nodes WHERE id=?1",
+                 [id]
+               )
+    end
+
     test "a kind outside the known ones is refused and not made an atom" do
       kind = never_seen("zz_kind")
 

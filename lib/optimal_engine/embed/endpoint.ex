@@ -77,6 +77,22 @@ defmodule OptimalEngine.Embed.Endpoint do
   @spec dimensions(OptimalEngine.Embed.Text.endpoint(), String.t()) :: pos_integer() | nil
   def dimensions(endpoint, model), do: Map.get(endpoint, :dimensions) || @model_dimensions[model]
 
+  @doc """
+  Embed with an operator-selected loopback service. Do not attach a
+  credential for a different provider or follow redirects off the machine.
+  """
+  def local_many(port, model, input, timeout)
+      when port in 1..65_535 and is_list(input) and is_integer(timeout) and timeout > 0 do
+    endpoint = %{
+      url: "http://127.0.0.1:#{port}/v1/embeddings",
+      dialect: :openai,
+      local_only: true,
+      timeout_ms: timeout
+    }
+
+    request_many(endpoint, model, input)
+  end
+
   defp post(endpoint, model, input, count, opts) do
     with {:ok, key} <- api_key(endpoint),
          {:ok, body} <- encode(model, input) do
@@ -88,6 +104,7 @@ defmodule OptimalEngine.Embed.Endpoint do
         {String.to_charlist(endpoint.url), headers(key), ~c"application/json", body}
 
       http_opts = [
+        autoredirect: not Map.get(endpoint, :local_only, false),
         timeout: timeout,
         connect_timeout: min(timeout, 5_000),
         ssl: ssl_opts(endpoint.url)
@@ -170,6 +187,8 @@ defmodule OptimalEngine.Embed.Endpoint do
   # ---------------------------------------------------------------------------
   # Key
   # ---------------------------------------------------------------------------
+
+  defp api_key(%{local_only: true}), do: {:ok, nil}
 
   defp api_key(endpoint) do
     case String.trim(System.get_env(@key_env) || "") do

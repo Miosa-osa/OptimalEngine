@@ -4,8 +4,8 @@ defmodule OptimalEngine.Wiki.Store do
 
   Persistence lives in two Phase 1 tables:
 
-    * `wiki_pages` — one row per `(tenant_id, slug, audience, version)`
-    * `citations` — one row per `(tenant_id, wiki_slug, wiki_audience, chunk_id, claim_hash)`
+    * `wiki_pages` — one row per `(tenant_id, workspace_id, slug, audience, version)`
+    * `citations` — one row per `(tenant_id, workspace_id, wiki_slug, wiki_audience, chunk_id, claim_hash)`
 
   This module converts between the `%Page{}` struct and the row tuples,
   handles version bumps, and provides read helpers for the Curator + CLI.
@@ -14,48 +14,43 @@ defmodule OptimalEngine.Wiki.Store do
   alias OptimalEngine.Store
   alias OptimalEngine.Wiki.Page
 
-  @doc "Upsert a wiki page (new version row)."
-  @spec put(Page.t()) :: :ok | {:error, term()}
-  def put(%Page{} = page) do
-    frontmatter_json = Jason.encode!(page.frontmatter || %{})
+  @doc "Upsert a page in its own workspace and notify readers only after commit."
+  @spec put(Page.t(), [map()]) :: :ok | {:error, term()}
+  def put(%Page{} = page, citations \\ []) when is_list(citations) do
+    page = %{page | workspace_id: page.workspace_id || "default"}
 
-    # `last_curated` is NOT NULL in the schema, but callers may pass nil for
-    # a brand-new page. COALESCE to `datetime('now')` so the DEFAULT still
-    # applies when the caller doesn't set one explicitly. Also writes
-    # `workspace_id` so Phase 1.6 isolation queries find this page.
+    result =
+      Store.transaction(fn txn ->
+        with {:ok, _} <- write_page(txn, page), do: write_citations(txn, page, citations)
+      end)
+
+    with {:ok, _} <- result do
+      notify_surfacer(page)
+      :ok
+    end
+  end
+
+  @doc "Stage a page in a bulk import. Notify readers only after the outer transaction commits."
+  def write_page(txn, page) do
     sql = """
     INSERT INTO wiki_pages (tenant_id, workspace_id, slug, audience, version, frontmatter, body, last_curated, curated_by)
     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, datetime('now')), ?9)
-    ON CONFLICT(tenant_id, slug, audience, version) DO UPDATE SET
-      workspace_id = excluded.workspace_id,
-      frontmatter  = excluded.frontmatter,
-      body         = excluded.body,
-      last_curated = COALESCE(excluded.last_curated, datetime('now')),
-      curated_by   = excluded.curated_by
+    ON CONFLICT(tenant_id, workspace_id, slug, audience, version) DO UPDATE SET
+      frontmatter = excluded.frontmatter, body = excluded.body,
+      last_curated = excluded.last_curated, curated_by = excluded.curated_by
     """
 
-    workspace_id = Map.get(page, :workspace_id) || "default"
-
-    params = [
+    Store.txn_execute(txn, sql, [
       page.tenant_id,
-      workspace_id,
+      page.workspace_id,
       page.slug,
       page.audience,
       page.version,
-      frontmatter_json,
+      Jason.encode!(page.frontmatter || %{}),
       page.body,
       page.last_curated,
       page.curated_by
-    ]
-
-    case Store.raw_query(sql, params) do
-      {:ok, _} ->
-        notify_surfacer(page)
-        :ok
-
-      other ->
-        other
-    end
+    ])
   end
 
   @attempt_key "curation_attempted_at"
@@ -80,7 +75,7 @@ defmodule OptimalEngine.Wiki.Store do
 
     sql = """
     UPDATE wiki_pages SET frontmatter = ?1
-    WHERE tenant_id = ?2 AND slug = ?3 AND audience = ?4 AND version = ?5
+    WHERE tenant_id = ?2 AND slug = ?3 AND audience = ?4 AND version = ?5 AND workspace_id = ?6
     """
 
     case Store.raw_query(sql, [
@@ -88,24 +83,23 @@ defmodule OptimalEngine.Wiki.Store do
            page.tenant_id,
            page.slug,
            page.audience,
-           page.version
+           page.version,
+           page.workspace_id || "default"
          ]) do
       {:ok, _} -> :ok
       other -> other
     end
   end
 
-  # Phase 15 hook — every successful wiki write fans out to the Surfacer
-  # so any matching subscription gets a proactive push. Workspace_id will
-  # come off the Page struct once the wiki tier is workspace-aware; for
-  # now every write is attributed to the default workspace.
-  defp notify_surfacer(%Page{} = page) do
+  @doc false
+  def notify_surfacer(%Page{} = page) do
     workspace_id = Map.get(page, :workspace_id) || OptimalEngine.Workspace.default_id()
     body_preview = page.body |> to_string() |> String.slice(0, 500)
 
     OptimalEngine.Memory.Surfacer.notify_wiki_updated(
       workspace_id,
       page.slug,
+      tenant_id: page.tenant_id,
       audience: page.audience || "default",
       body_preview: body_preview,
       entities: extract_entities(page.frontmatter)
@@ -199,106 +193,97 @@ defmodule OptimalEngine.Wiki.Store do
     end
   end
 
-  @doc """
-  List every page for a tenant + workspace (latest version of each
-  (slug, audience) pair). Defaults to the `default` workspace for
-  backwards compat with pre-Phase-1.6 callers.
-
-  Options:
-    - `:limit`  — max rows to return (default 50)
-    - `:offset` — row offset for pagination (default 0)
+  @latest """
+  SELECT w.tenant_id, w.workspace_id, w.slug, w.audience, w.version, w.frontmatter, w.body, w.last_curated, w.curated_by
+  FROM wiki_pages w
+  JOIN (
+    SELECT slug, audience, MAX(version) AS version
+    FROM wiki_pages WHERE tenant_id = ?1 AND workspace_id = ?2 GROUP BY slug, audience
+  ) latest USING (slug, audience, version)
+  WHERE w.tenant_id = ?1 AND w.workspace_id = ?2
   """
-  @spec list(String.t(), String.t(), keyword()) :: {:ok, [Page.t()]}
+
+  @doc "List the latest version of each slug and audience, with limit and offset."
+  @spec list(String.t(), String.t(), keyword()) :: {:ok, [Page.t()]} | {:error, term()}
   def list(tenant_id, workspace_id \\ "default", opts \\ []) do
     limit = Keyword.get(opts, :limit, 50)
     offset = Keyword.get(opts, :offset, 0)
 
-    sql = """
-    SELECT w.tenant_id, w.workspace_id, w.slug, w.audience, w.version, w.frontmatter, w.body, w.last_curated, w.curated_by
-    FROM wiki_pages w
-    INNER JOIN (
-      SELECT tenant_id, workspace_id, slug, audience, MAX(version) AS max_version
-      FROM wiki_pages
-      WHERE tenant_id = ?1 AND workspace_id = ?2
-      GROUP BY tenant_id, workspace_id, slug, audience
-    ) latest
-      ON w.tenant_id    = latest.tenant_id
-     AND w.workspace_id = latest.workspace_id
-     AND w.slug         = latest.slug
-     AND w.audience     = latest.audience
-     AND w.version      = latest.max_version
-    ORDER BY w.slug, w.audience
-    LIMIT ?3 OFFSET ?4
-    """
-
-    case Store.raw_query(sql, [tenant_id, workspace_id, limit, offset]) do
-      {:ok, rows} -> {:ok, Enum.map(rows, &row_to_page/1)}
-      other -> other
-    end
+    pages(@latest <> " ORDER BY w.slug, w.audience LIMIT ?3 OFFSET ?4", [
+      tenant_id,
+      workspace_id,
+      limit,
+      offset
+    ])
   end
 
-  @doc """
-  Counts the total number of unique (slug, audience) latest wiki pages
-  for a tenant + workspace. Used for API pagination totals.
-  """
+  @doc false
+  def older_than(tenant, workspace, days) do
+    pages(
+      @latest <>
+        " AND datetime(w.last_curated) < datetime('now', ?3) ORDER BY w.last_curated, w.slug, w.audience",
+      [tenant, workspace, "-#{days} days"]
+    )
+  end
+
+  defp pages(sql, params) do
+    with {:ok, rows} <- Store.raw_query(sql, params), do: {:ok, Enum.map(rows, &row_to_page/1)}
+  end
+
+  @doc "Count the distinct slug and audience pairs within a workspace."
   @spec count(String.t(), String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
   def count(tenant_id, workspace_id \\ "default") do
-    sql = """
-    SELECT COUNT(*)
-    FROM wiki_pages w
-    INNER JOIN (
-      SELECT tenant_id, workspace_id, slug, audience, MAX(version) AS max_version
-      FROM wiki_pages
-      WHERE tenant_id = ?1 AND workspace_id = ?2
-      GROUP BY tenant_id, workspace_id, slug, audience
-    ) latest
-      ON w.tenant_id    = latest.tenant_id
-     AND w.workspace_id = latest.workspace_id
-     AND w.slug         = latest.slug
-     AND w.audience     = latest.audience
-     AND w.version      = latest.max_version
-    """
+    sql =
+      "SELECT COUNT(*) FROM (SELECT 1 FROM wiki_pages WHERE tenant_id = ?1 AND workspace_id = ?2 GROUP BY slug, audience) pages"
 
-    case Store.raw_query(sql, [tenant_id, workspace_id]) do
-      {:ok, [[n]]} -> {:ok, n}
-      {:ok, []} -> {:ok, 0}
-      other -> other
-    end
+    with {:ok, [[n]]} <- Store.raw_query(sql, [tenant_id, workspace_id]), do: {:ok, n}
   end
 
-  @doc "Upsert a batch of citations (bulk, atomic)."
-  @spec put_citations(String.t(), String.t(), String.t(), [map()]) :: :ok | {:error, term()}
-  def put_citations(tenant_id, wiki_slug, wiki_audience, citations)
-      when is_binary(tenant_id) and is_binary(wiki_slug) and is_list(citations) do
+  @doc "Record citations atomically in the default workspace. Use put/2 when curating a page."
+  def put_citations(tenant_id, slug, audience, citations) when is_list(citations) do
+    page = %Page{tenant_id: tenant_id, slug: slug, audience: audience}
+    with {:ok, _} <- Store.transaction(&write_citations(&1, page, citations)), do: :ok
+  end
+
+  # A merge can keep earlier text. Preserve the evidence and labels inherited
+  # from earlier versions. A repeated citation should not add another link.
+  defp write_citations(txn, page, citations) do
     sql = """
-    INSERT INTO citations
-      (tenant_id, wiki_slug, wiki_audience, chunk_id, claim_hash, last_verified)
-    VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))
+    INSERT INTO citations (tenant_id, workspace_id, wiki_slug, wiki_audience, chunk_id, claim_hash)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6
+    WHERE NOT EXISTS (
+      SELECT 1 FROM citations WHERE tenant_id=?1 AND workspace_id=?2 AND wiki_slug=?3
+      AND wiki_audience=?4 AND chunk_id=?5 AND claim_hash=?6
+    )
     """
 
-    Enum.reduce_while(citations, :ok, fn c, _acc ->
-      case Store.raw_query(sql, [
-             tenant_id,
-             wiki_slug,
-             wiki_audience,
-             Map.get(c, :chunk_id) || Map.get(c, "chunk_id"),
-             Map.get(c, :claim_hash) || Map.get(c, "claim_hash") || derive_claim_hash(c)
-           ]) do
-        {:ok, _} -> {:cont, :ok}
-        {:error, _} = err -> {:halt, err}
+    Enum.reduce_while(citations, {:ok, 0}, fn citation, {:ok, n} ->
+      chunk = citation[:chunk_id] || citation["chunk_id"]
+      hash = citation[:claim_hash] || citation["claim_hash"] || derive_claim_hash(citation)
+      params = [page.tenant_id, page.workspace_id, page.slug, page.audience, chunk, hash]
+
+      with {:ok, [[1]]} <-
+             Store.txn_query(
+               txn,
+               "SELECT 1 FROM chunks WHERE id=?1 AND tenant_id=?2 AND workspace_id=?3",
+               [chunk, page.tenant_id, page.workspace_id]
+             ),
+           {:ok, count} <- Store.txn_execute(txn, sql, params) do
+        {:cont, {:ok, n + count}}
+      else
+        {:ok, []} -> {:halt, {:error, :invalid_citation}}
+        {:error, _} = error -> {:halt, error}
       end
     end)
   end
 
-  @doc "Delete all citations tied to a page (used before re-curating)."
-  @spec clear_citations(String.t(), String.t(), String.t()) :: :ok
+  @doc "Delete citations for a page in the default workspace."
+  @spec clear_citations(String.t(), String.t(), String.t()) :: :ok | {:error, term()}
   def clear_citations(tenant_id, slug, audience) do
-    Store.raw_query(
-      "DELETE FROM citations WHERE tenant_id = ?1 AND wiki_slug = ?2 AND wiki_audience = ?3",
-      [tenant_id, slug, audience]
-    )
+    sql =
+      "DELETE FROM citations WHERE tenant_id=?1 AND workspace_id='default' AND wiki_slug=?2 AND wiki_audience=?3"
 
-    :ok
+    with {:ok, _} <- Store.raw_query(sql, [tenant_id, slug, audience]), do: :ok
   end
 
   defp row_to_page([

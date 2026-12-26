@@ -26,6 +26,42 @@ defmodule OptimalEngine.Auth.BootstrapTest do
     assert :ok = Bootstrap.run(%{"OPTIMAL_BOOTSTRAP_KEY" => "  "})
   end
 
+  test "the very first HTTP request can use the configured key" do
+    # Start a separate instance with a fresh store and production hashing cost.
+    # A retry after startup would hide a listener accepting requests too early.
+    probe = ~S"""
+    {:ok, _} = Application.ensure_all_started(:plug_cowboy)
+    {:ok, _} = Application.ensure_all_started(:inets)
+    Application.put_env(:optimal_engine, :api, enabled: true, port: 0, interface: "127.0.0.1")
+    Application.put_env(:optimal_engine, :auth, auth_required: true, bcrypt_cost: 12)
+    boot = Task.async(fn -> Application.ensure_all_started(:optimal_engine) end)
+
+    port = Enum.find_value(1..3000, fn _ ->
+      case :ranch.info()[OptimalEngine.API.Router.HTTP] do
+        %{port: port} when is_integer(port) and port > 0 -> port
+        _ ->
+          Process.sleep(10)
+          nil
+      end
+    end)
+
+    url = ~c"http://127.0.0.1:#{port}/api/version"
+    key = System.fetch_env!("OPTIMAL_BOOTSTRAP_KEY")
+    {:ok, {{_, status, _}, _, _}} =
+      :httpc.request(:get, {url, [{~c"authorization", ~c"Bearer #{key}"}]}, [], [])
+    {:ok, _} = Task.await(boot)
+    IO.puts("first request #{status}")
+    """
+
+    OptimalEngine.Store.Disposable.with_env(fn _root, env ->
+      env = List.keystore(env, "OPTIMAL_BOOTSTRAP_KEY", 0, {"OPTIMAL_BOOTSTRAP_KEY", token()})
+      args = ["run", "--no-start", "--no-compile", "-e", probe]
+      {out, status} = System.cmd("mix", args, env: env, stderr_to_stdout: true)
+      assert status == 0, String.slice(out, -500, 500)
+      assert out =~ "first request 200", String.slice(out, -300, 300)
+    end)
+  end
+
   @root_grants %{
     "source" => "bootstrap",
     "allowed_security_labels" => ["*"],

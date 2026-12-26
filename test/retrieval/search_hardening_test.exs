@@ -110,6 +110,24 @@ defmodule OptimalEngine.Retrieval.SearchHardeningTest do
   end
 
   describe "mode" do
+    test "a lexical HTTP search reaches the embedder only on an explicit memory override", ctx do
+      caller = self()
+
+      use_embedder(fn input ->
+        send(caller, {:embedded, input})
+        [1.0, 0.0, 0.0, 0.0]
+      end)
+
+      path = "/api/search?q=#{ctx.token}&workspace=#{ctx.workspace}&mode=lexical"
+      conn = get(path)
+      assert conn.status == 200
+      assert length(Jason.decode!(conn.resp_body)["results"]) == 3
+      refute_received {:embedded, _}
+
+      assert get(path <> "&memory_search_mode=hybrid").status == 200
+      assert_received {:embedded, _}
+    end
+
     test "lexical is full text only", ctx do
       # One instant for both searches: the time decay measures age in whole
       # seconds, so two searches either side of a second boundary differ.

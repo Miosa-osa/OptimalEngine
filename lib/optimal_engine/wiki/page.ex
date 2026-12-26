@@ -12,7 +12,7 @@ defmodule OptimalEngine.Wiki.Page do
   into plain text / Claude XML / OpenAI messages happens at READ time via
   `OptimalEngine.Wiki.Directives.render/3`.
 
-  Pages are keyed on `(tenant_id, slug, audience, version)`. Audience is
+  Pages are keyed on `(tenant_id, workspace_id, slug, audience, version)`. Audience is
   the mechanism by which the same source signal can produce per-role views
   (`sales` / `engineering` / `exec-brief` / `default`) — different curator
   runs, different citations passed through the intersection filter, same

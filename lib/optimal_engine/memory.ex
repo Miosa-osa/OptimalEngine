@@ -28,6 +28,7 @@ defmodule OptimalEngine.Memory do
   """
 
   alias OptimalEngine.Memory.{EncodingGate, SemanticDedup, Versioned}
+  alias OptimalEngine.ReadScope
   alias OptimalEngine.Memory.Versioned.Embeddings, as: MemoryEmbeddings
 
   alias OptimalEngine.MemoryCore.{
@@ -73,8 +74,9 @@ defmodule OptimalEngine.Memory do
     end
   end
 
-  defp maybe_create_pending_claim(%{content: content} = attrs, mem, operation)
-       when is_binary(content) and content != "" do
+  defp maybe_create_pending_claim(attrs, mem, operation) do
+    content = mem.content
+    attrs = Map.merge(attrs, Map.take(mem, [:workspace_id, :tenant_id, :audience]))
     # The memory carries its labels in its metadata (new versions inherit the
     # labels of the one they replace); the source package staged for it says
     # the same.
@@ -122,8 +124,6 @@ defmodule OptimalEngine.Memory do
     end
   end
 
-  defp maybe_create_pending_claim(_attrs, _mem, _operation), do: :ok
-
   @doc """
   Governed memory intake for agent-facing writes.
 
@@ -153,10 +153,39 @@ defmodule OptimalEngine.Memory do
   def remember(input, opts \\ [])
 
   def remember(%{content: content} = attrs, opts) when is_binary(content) and content != "" do
-    workspace_id = Map.get(attrs, :workspace_id, "default")
-    audience = Map.get(attrs, :audience, "default")
+    attrs = Versioned.scoped(attrs)
+    with :ok <- Versioned.check_match(attrs), do: stage(attrs, opts)
+  end
 
-    candidates = list(workspace_id: workspace_id, audience: audience, limit: 200)
+  def remember(insight, opts) when is_binary(insight) do
+    tags = Keyword.get(opts, :tags, [])
+    key = Keyword.get(opts, :key, "insight_#{:erlang.unique_integer([:positive])}")
+    store("memory", key, insight, tags: tags)
+  end
+
+  def remember(_attrs, _opts), do: {:error, :missing_required_fields}
+
+  defp candidates(%{read_scope: :write_only}), do: []
+
+  defp candidates(attrs) do
+    read = fn offset, limit ->
+      list(
+        tenant_id: attrs.tenant_id,
+        workspace_id: attrs.workspace_id,
+        audience: attrs.audience,
+        offset: offset,
+        limit: limit
+      )
+    end
+
+    ReadScope.shared(attrs[:read_scope], attrs.workspace_id, fn reader ->
+      ReadScope.scan(200, read, &Versioned.visible(reader, attrs.workspace_id, &1))
+      |> Enum.take(200)
+    end)
+  end
+
+  defp stage(%{content: content} = attrs, opts) do
+    candidates = candidates(attrs)
     dedup = SemanticDedup.decide(content, candidates, opts)
 
     gate =
@@ -215,14 +244,6 @@ defmodule OptimalEngine.Memory do
     end
   end
 
-  def remember(insight, opts) when is_binary(insight) do
-    tags = Keyword.get(opts, :tags, [])
-    key = Keyword.get(opts, :key, "insight_#{:erlang.unique_integer([:positive])}")
-    store("memory", key, insight, tags: tags)
-  end
-
-  def remember(_attrs, _opts), do: {:error, :missing_required_fields}
-
   defp maybe_versioned_projection(attrs, source_package, claim, dedup, opts) do
     if Keyword.get(opts, :versioned_projection, false) do
       do_versioned_projection(attrs, source_package, claim, dedup)
@@ -252,8 +273,8 @@ defmodule OptimalEngine.Memory do
       |> Map.put(:metadata, metadata)
 
     case Versioned.create(projection_attrs) do
+      {:ok, %{was_existing: true} = memory} -> {:skip, memory}
       {:ok, memory} -> {:add, memory}
-      {:error, {:duplicate, memory}} -> {:skip, Map.put(memory, :was_existing, true)}
       {:error, _reason} -> {:pending_claim, nil}
     end
   end
@@ -297,14 +318,7 @@ defmodule OptimalEngine.Memory do
   def update(id, attrs) do
     case Versioned.update(id, attrs) do
       {:ok, mem} = ok ->
-        claim_attrs =
-          attrs
-          |> Map.put(:content, mem.content)
-          |> Map.put_new(:workspace_id, mem.workspace_id)
-          |> Map.put_new(:tenant_id, mem.tenant_id)
-          |> Map.put_new(:audience, mem.audience)
-
-        maybe_create_pending_claim(claim_attrs, mem, "update")
+        maybe_create_pending_claim(attrs, mem, "update")
         maybe_index_embedding(mem)
         ok
 
@@ -510,8 +524,8 @@ defmodule OptimalEngine.Memory do
     override_metadata = Keyword.get(overrides, :metadata, %{})
 
     SourcePackage.from_text(content,
-      tenant_id: Map.get(attrs, :tenant_id, "default"),
-      workspace_id: Map.get(attrs, :workspace_id, "default"),
+      tenant_id: attrs.tenant_id,
+      workspace_id: attrs.workspace_id,
       source_type: Keyword.get(overrides, :source_type, "memory_remember"),
       source_class: "text",
       source_system: "optimal_engine.memory",

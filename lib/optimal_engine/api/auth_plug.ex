@@ -137,7 +137,7 @@ defmodule OptimalEngine.API.AuthPlug do
   defp verify_key(conn, token) do
     case ApiKey.verify(token) do
       {:ok, key} ->
-        ApiKey.record_usage(key.id)
+        ApiKey.record_usage(key)
 
         conn
         |> assign(:current_tenant, key.tenant_id)

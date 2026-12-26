@@ -100,6 +100,55 @@ defmodule OptimalEngine.MemoryCore.Store do
     end
   end
 
+  # Claim intake and human review use the same row encoders as individual
+  # writes. Keep every row in an operation on the caller's transaction.
+  defp insert(nil, sql, params), do: Store.raw_execute(sql, params)
+
+  defp insert(txn, sql, params) do
+    with {:ok, _} <- Store.txn_execute(txn, sql, params), do: :ok
+  end
+
+  @doc false
+  def insert_extraction(source, claim, edges, ledger) do
+    {sql, params} = source_package_insert(source)
+
+    Store.transaction(fn txn ->
+      with {:ok, count} <- Store.txn_execute(txn, sql, params),
+           :ok <- check_source(txn, source, count),
+           :ok <- insert_claim(claim, txn),
+           :ok <- insert_edges(txn, edges),
+           :ok <- insert_derivation_entry(ledger, txn) do
+        {:ok, claim}
+      end
+    end)
+  end
+
+  # Older stores also have a workspace/content uniqueness constraint. Never
+  # attach a claim to a source owned by a different tenant on a collision.
+  defp check_source(_, _, 1), do: :ok
+
+  defp check_source(txn, source, 0) do
+    sql =
+      "SELECT 1 FROM source_packages WHERE id=?1 AND tenant_id=?2 AND workspace_id=?3 AND content_hash=?4"
+
+    case Store.txn_query(txn, sql, [
+           source.id,
+           source.tenant_id,
+           source.workspace_id,
+           source.content_hash
+         ]) do
+      {:ok, [[1]]} -> :ok
+      {:ok, _} -> {:error, :source_scope_conflict}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp insert_edges(_, []), do: :ok
+
+  defp insert_edges(txn, [edge | rest]) do
+    with :ok <- insert_relationship_edge(edge, txn), do: insert_edges(txn, rest)
+  end
+
   defp source_package_insert(%SourcePackage{} = source_package) do
     sql = """
     INSERT OR IGNORE INTO source_packages (
@@ -145,7 +194,8 @@ defmodule OptimalEngine.MemoryCore.Store do
   end
 
   @spec insert_derivation_entry(DerivationLedgerEntry.t()) :: :ok | {:error, term()}
-  def insert_derivation_entry(%DerivationLedgerEntry{} = entry) do
+  @spec insert_derivation_entry(DerivationLedgerEntry.t(), term()) :: :ok | {:error, term()}
+  def insert_derivation_entry(%DerivationLedgerEntry{} = entry, txn \\ nil) do
     sql = """
     INSERT INTO derivation_ledger (
       id, tenant_id, workspace_id, activity_type, derivation_stage,
@@ -166,7 +216,7 @@ defmodule OptimalEngine.MemoryCore.Store do
     )
     """
 
-    Store.raw_execute(sql, [
+    insert(txn, sql, [
       entry.id,
       entry.tenant_id,
       entry.workspace_id,
@@ -202,7 +252,8 @@ defmodule OptimalEngine.MemoryCore.Store do
   end
 
   @spec insert_claim(Claim.t() | map()) :: :ok | {:error, term()}
-  def insert_claim(claim) when is_map(claim) do
+  @spec insert_claim(Claim.t() | map(), term()) :: :ok | {:error, term()}
+  def insert_claim(claim, txn \\ nil) when is_map(claim) do
     sql = """
     INSERT OR IGNORE INTO claims (
       id, tenant_id, workspace_id, source_package_id, signal_id,
@@ -225,7 +276,7 @@ defmodule OptimalEngine.MemoryCore.Store do
     )
     """
 
-    Store.raw_execute(sql, [
+    insert(txn, sql, [
       claim.id,
       claim.tenant_id,
       claim.workspace_id,
@@ -259,7 +310,8 @@ defmodule OptimalEngine.MemoryCore.Store do
   end
 
   @spec insert_fact(Fact.t() | map()) :: :ok | {:error, term()}
-  def insert_fact(fact) when is_map(fact) do
+  @spec insert_fact(Fact.t() | map(), term()) :: :ok | {:error, term()}
+  def insert_fact(fact, txn \\ nil) when is_map(fact) do
     sql = """
     INSERT OR IGNORE INTO facts (
       id, tenant_id, workspace_id, fact_text, fact_type, subject_anchor,
@@ -282,7 +334,7 @@ defmodule OptimalEngine.MemoryCore.Store do
     )
     """
 
-    Store.raw_execute(sql, [
+    insert(txn, sql, [
       fact.id,
       fact.tenant_id,
       fact.workspace_id,
@@ -505,7 +557,8 @@ defmodule OptimalEngine.MemoryCore.Store do
   end
 
   @spec insert_relationship_edge(RelationshipEdge.t() | map()) :: :ok | {:error, term()}
-  def insert_relationship_edge(edge) when is_map(edge) do
+  @spec insert_relationship_edge(RelationshipEdge.t() | map(), term()) :: :ok | {:error, term()}
+  def insert_relationship_edge(edge, txn \\ nil) when is_map(edge) do
     sql = """
     INSERT OR IGNORE INTO relationship_edges (
       id, tenant_id, workspace_id, from_object_type, from_object_id,
@@ -522,7 +575,7 @@ defmodule OptimalEngine.MemoryCore.Store do
     )
     """
 
-    Store.raw_execute(sql, [
+    insert(txn, sql, [
       edge.id,
       edge.tenant_id,
       edge.workspace_id,

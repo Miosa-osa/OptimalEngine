@@ -1599,17 +1599,24 @@ defmodule OptimalEngine.ScopePortabilityTest do
       {partial, written} = partial_workspace(ctx, "behind-boot", "token-#{ctx.n}")
       mark = write_mark(ctx.tenant, partial.id, "token-#{ctx.n}", [written])
 
-      with_env(:bundle_mark_timeout_ms, 5_000, fn ->
-        OptimalEngine.Test.StoreStall.stalled(fn ->
-          started = System.monotonic_time(:millisecond)
-          task = Task.async(fn -> OptimalEngine.Application.discard_unfinished_imports([mark]) end)
-          assert {:ok, {:ok, pid}} = Task.yield(task, 3_000) || Task.shutdown(task, :brutal_kill)
-          assert is_pid(pid)
-          assert System.monotonic_time(:millisecond) - started < 1_000
-        end)
-      end)
+      completion =
+        with_env(:bundle_mark_timeout_ms, 5_000, fn ->
+          OptimalEngine.Test.StoreStall.stalled(fn ->
+            started = System.monotonic_time(:millisecond)
 
-      # The take-back still happens, once the Store answers.
+            task =
+              Task.async(fn -> OptimalEngine.Application.discard_unfinished_imports([mark]) end)
+
+            assert {:ok, {:ok, pid}} = Task.yield(task, 3_000) || Task.shutdown(task, :brutal_kill)
+            assert is_pid(pid)
+            assert System.monotonic_time(:millisecond) - started < 1_000
+            Process.monitor(pid)
+          end)
+        end)
+
+      # The marker is removed after the row vanishes. Wait for the worker
+      # as well as the database so a slow disk cannot race this assertion.
+      assert_receive {:DOWN, ^completion, :process, _, :normal}, 10_000
       assert eventually(fn -> Workspace.get(partial.id) == {:error, :not_found} end, 10_000)
       refute File.exists?(mark)
     end

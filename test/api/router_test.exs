@@ -42,7 +42,7 @@ defmodule OptimalEngine.API.RouterTest do
       assert Map.has_key?(body, "status")
       assert Map.has_key?(body, "ok?")
       assert Map.has_key?(body, "checks")
-      assert body["release"]["version"] == "0.5.0"
+      assert body["release"]["version"] == "0.6.0"
     end
   end
 
@@ -52,8 +52,8 @@ defmodule OptimalEngine.API.RouterTest do
       assert conn.status == 200
       assert {:ok, body} = Jason.decode(conn.resp_body)
       assert body["application"] == "optimal_engine"
-      assert body["version"] == "0.5.0"
-      assert body["expected_migration"] == 94
+      assert body["version"] == "0.6.0"
+      assert body["expected_migration"] == 99
       assert body["components"]["candidate_portfolio"] == "candidate-portfolio-v1"
     end
   end
@@ -63,8 +63,8 @@ defmodule OptimalEngine.API.RouterTest do
       conn = request(:get, "/api/health")
       assert conn.status == 200
       assert {:ok, body} = Jason.decode(conn.resp_body)
-      assert body["release"]["version"] == "0.5.0"
-      assert body["release"]["expected_migration"] == 94
+      assert body["release"]["version"] == "0.6.0"
+      assert body["release"]["expected_migration"] == 99
     end
 
     test "status agrees with the checks it reports" do
@@ -257,6 +257,20 @@ defmodule OptimalEngine.API.RouterTest do
     end
   end
 
+  defp await_backup(url, delay \\ 50) do
+    result = request(:get, url)
+    assert result.status == 200
+
+    case Jason.decode!(result.resp_body) do
+      %{"status" => "running"} ->
+        Process.sleep(delay)
+        await_backup(url, min(1000, delay * 2))
+
+      terminal ->
+        terminal
+    end
+  end
+
   describe "POST /api/backup" do
     setup do
       original = Application.get_env(:optimal_engine, :backup_dir)
@@ -272,6 +286,34 @@ defmodule OptimalEngine.API.RouterTest do
       end)
 
       %{dir: dir}
+    end
+
+    # The shared store can contain the full import benchmark. Wait for the
+    # terminal job response before cleanup removes its output directory.
+    @tag timeout: 180_000
+    test "an asynchronous backup survives a disconnected requester and is cataloged", %{dir: dir} do
+      response =
+        Task.async(fn ->
+          request(:post, "/api/backup", %{"name" => "async.db", "async" => true})
+        end)
+        |> Task.await(10_000)
+
+      assert response.status == 202
+      [url] = get_resp_header(response, "location")
+      assert url =~ "/api/backup/jobs/"
+
+      job = await_backup(url)
+      assert job["status"] == "completed"
+      assert job["result"]["integrity_status"] == "verified"
+      assert job["result"]["path"] == Path.join(dir, "async.db")
+
+      assert {:ok, [["verified"]]} =
+               OptimalEngine.Store.raw_query(
+                 "SELECT integrity_status FROM backup_records WHERE id=?1",
+                 [job["result"]["id"]]
+               )
+
+      assert request(:get, "/api/backup/jobs/unknown").status == 404
     end
 
     test "writes a named backup inside the engine backup directory", %{dir: dir} do

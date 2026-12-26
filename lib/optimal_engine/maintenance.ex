@@ -229,7 +229,10 @@ defmodule OptimalEngine.Maintenance do
 
   # ── the work ────────────────────────────────────────────────────────────
 
-  defp do_perform(%{kind: @chunk_kind, workspace_id: workspace_id, payload: payload}, opts) do
+  defp do_perform(
+         %{kind: @chunk_kind, tenant_id: tenant_id, workspace_id: workspace_id, payload: payload},
+         opts
+       ) do
     healthy? = Keyword.get(opts, :healthy?, &ChunkBackfill.embedder_healthy?/0)
     batch = Keyword.get(opts, :batch, @chunk_batch)
     wanted = positive(payload["limit"])
@@ -238,6 +241,7 @@ defmodule OptimalEngine.Maintenance do
       run_opts =
         [
           workspace_id: workspace_id,
+          tenant_id: tenant_id,
           limit: min(wanted || batch, batch),
           after: payload["after"],
           count: false,

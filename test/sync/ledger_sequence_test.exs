@@ -269,7 +269,9 @@ defmodule OptimalEngine.Sync.LedgerSequenceTest do
       "postgres://#{config.username}:#{config.password}@#{config.hostname}:#{config.port}/#{config.database}"
 
     {:ok, pool} = Connection.start_link(url: url, schema: schema, pool_size: 1)
-    on_exit(fn -> if Process.alive?(pool), do: GenServer.stop(pool) end)
+    # The on_exit process owns cleanup after this test process exits.
+    Process.unlink(pool)
+    on_exit(fn -> GenServer.stop(pool) end)
     pool
   end
 
@@ -295,7 +297,9 @@ defmodule OptimalEngine.Sync.LedgerSequenceTest do
       "postgres://#{role}:nonowner@#{config.hostname}:#{config.port}/#{config.database}"
 
     {:ok, pool} = Connection.start_link(url: url, schema: schema(), pool_size: 1)
-    on_exit(fn -> if Process.alive?(pool), do: GenServer.stop(pool) end)
+    # The on_exit process owns cleanup after this test process exits.
+    Process.unlink(pool)
+    on_exit(fn -> GenServer.stop(pool) end)
 
     set_cache(20)
 

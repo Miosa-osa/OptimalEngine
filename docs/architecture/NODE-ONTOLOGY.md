@@ -1,9 +1,11 @@
 # Node Ontology
 
-This document defines the canonical meaning of a Node in Optimal Engine.
+A node is a unit of work or context inside a workspace.
+A folder can display that node’s files.
+The node ID, relationships and permissions belong to the workspace.
 
-A Node is not a folder. A folder can be an export of a Node, but the Node itself
-is a governed topology object inside a workspace.
+Use the [workspace guide](WORKSPACE.md#core-objects) for the fields accepted by the node API.
+The lifecycle and sections below describe a design model for different kinds of work.
 
 ## Definition
 
@@ -63,7 +65,7 @@ Every Node should have these fields:
 | `workspace_id` | Workspace that owns the Node. |
 | `tenant_id` | Tenant boundary. |
 | `name` | Human-readable name. |
-| `node_type` | Type such as entity, department, team, project, operational, learning, person, product, partnership, context. |
+| `node_type` | A workspace type. For an ongoing function, use `kind: "operation"` when creating the node. |
 | `purpose` | Why the Node exists. |
 | `status` | Lifecycle state. |
 | `owner_id` | Primary responsible human, agent, team, or service account. |
@@ -217,17 +219,17 @@ because the concept has a name. Start with a Node and a Node Type.
 
 Examples:
 
-| Concept | Default model | Optional extension only if needed |
+| Concept | Example model | Possible extension when designing a new domain |
 | --- | --- | --- |
-| Project | `Node(node_type = project)` | `project_profiles` for milestones, budget, dates, deliverables. |
-| Person | `Node(node_type = person)` | `person_profiles` for contact, role, contract, compensation. |
-| Company / Entity | `Node(node_type = entity)` | `entity_profiles` for legal structure, ownership, finance. |
-| Product | `Node(node_type = product)` | `product_profiles` for version, roadmap, pricing, users. |
-| Operation | `Node(node_type = operational)` | `operation_profiles` for cadence, SOPs, inputs, outputs. |
-| Money / Metrics | `Node(node_type = metric_area)` or `Node(node_type = finance)` | `metric_series` or finance-specific records. |
-| Rhythm | `Node(node_type = rhythm)` | `rhythm_entries` for daily/weekly/monthly state. |
-| Research | `Node(node_type = learning)` or `Node(node_type = context)` | source-backed research collections and claim maps. |
-| Client / Customer | `Node(node_type = entity)` or custom subtype. | customer profile fields, contracts, account state. |
+| Project | `Node(kind = project)` | `project_profiles` for milestones, budget, dates, deliverables. |
+| Person | `Node(kind = person)` | `person_profiles` for contact, role, contract, compensation. |
+| Company / Entity | `Node(kind = entity)` | `entity_profiles` for legal structure, ownership, finance. |
+| Product | `Node(kind = product)` | `product_profiles` for version, roadmap, pricing, users. |
+| Operation | `Node(kind = operation)` | `operation_profiles` for cadence, SOPs, inputs, outputs. |
+| Money / Metrics | `Node(kind = domain)` | `metric_series` or finance-specific records. |
+| Rhythm | `Node(kind = operation)` with a cadence | `rhythm_entries` for daily/weekly/monthly state. |
+| Research | `Node(kind = learning)` or `Node(kind = context)` | source-backed research collections and claim maps. |
+| Client / Customer | `Node(kind = entity)` or custom subtype. | customer profile fields, contracts, account state. |
 
 Use a profile table when:
 
@@ -298,6 +300,10 @@ client_or_sponsor
 ```
 
 ### Operational Node
+
+For example, a dispatch desk handles deliveries every day.
+Use `operation` for its API kind.
+A project library can bind to that node without changing its kind.
 
 ```text
 process_flow

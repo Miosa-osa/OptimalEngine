@@ -950,35 +950,36 @@ defmodule OptimalEngine.Sync.Gate do
   defp wiki_citations(gate, row) do
     memoized(gate, wiki_key(row), fn ->
       query_column(
-        "SELECT chunk_id FROM citations WHERE tenant_id = ?1 AND wiki_slug = ?2 AND wiki_audience = ?3",
-        [row["tenant_id"], row["slug"], row["audience"]]
+        "SELECT chunk_id FROM citations WHERE tenant_id = ?1 AND workspace_id = ?2 AND wiki_slug = ?3 AND wiki_audience = ?4",
+        [row["tenant_id"], row["workspace_id"], row["slug"], row["audience"]]
       )
     end)
   end
 
-  defp wiki_key(row), do: {:wiki_citations, row["tenant_id"], row["slug"], row["audience"]}
+  defp wiki_key(row),
+    do: {:wiki_citations, row["tenant_id"], row["workspace_id"], row["slug"], row["audience"]}
 
   # The citations of a chunk of pages, one query for up to 500 slugs.
   defp load_citations(gate, pages) do
     pages
     |> Enum.filter(&(is_binary(&1["tenant_id"]) and is_binary(&1["slug"])))
     |> Enum.reject(&:ets.member(gate.memo, wiki_key(&1)))
-    |> Enum.group_by(& &1["tenant_id"])
-    |> Enum.each(fn {tenant, in_tenant} ->
-      in_tenant
+    |> Enum.group_by(&{&1["tenant_id"], &1["workspace_id"]})
+    |> Enum.each(fn {{tenant, workspace}, in_workspace} ->
+      in_workspace
       |> Enum.map(& &1["slug"])
       |> Enum.uniq()
       |> Enum.chunk_every(@chunk)
       |> Enum.each(fn slugs ->
-        marks = Enum.map_join(2..(length(slugs) + 1), ", ", &"?#{&1}")
+        marks = Enum.map_join(3..(length(slugs) + 2), ", ", &"?#{&1}")
 
         sql =
           "SELECT wiki_slug, wiki_audience, chunk_id FROM citations " <>
-            "WHERE tenant_id = ?1 AND wiki_slug IN (#{marks})"
+            "WHERE tenant_id = ?1 AND workspace_id = ?2 AND wiki_slug IN (#{marks})"
 
         found =
           sql
-          |> query!([tenant | slugs])
+          |> query!([tenant, workspace | slugs])
           |> Enum.reduce(%{}, fn
             [slug, audience, chunk], acc when is_binary(chunk) ->
               Map.update(acc, {slug, audience}, [chunk], &[chunk | &1])
@@ -987,7 +988,7 @@ defmodule OptimalEngine.Sync.Gate do
               acc
           end)
 
-        for page <- in_tenant, page["slug"] in slugs do
+        for page <- in_workspace, page["slug"] in slugs do
           :ets.insert(
             gate.memo,
             {wiki_key(page), Map.get(found, {page["slug"], page["audience"]}, [])}

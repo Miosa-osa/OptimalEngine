@@ -663,11 +663,10 @@ class LockTests(InstallClientTestCase):
         self.assertIn(f'another install holds {self.lock} ({live})', result.stderr)
         self.assertEqual(self.held(), live)
 
-        # Released while waiting: install goes ahead.
+        # Release at the first wait. Archive verification before the lock
+        # check can take longer than a timer on a busy machine.
         self.env['OPTIMAL_CLIENT_LOCK_WAIT'] = '20'
-        release = threading.Timer(1.5, self.lock.unlink)
-        release.start()
-        self.addCleanup(release.cancel)
+        self.fake('sleep', 'if [ "$1" = 1 ]; then rm "$OPTIMAL_CLIENT_PREFIX/.install.lock"; fi\n')
         result = self.run_installer('install')
         self.assertIn('waiting up to 20s', result.stdout)
         self.assertEqual(self.leftovers(), [])

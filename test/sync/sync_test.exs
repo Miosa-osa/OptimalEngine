@@ -882,13 +882,14 @@ defmodule OptimalEngine.SyncTest do
   # MIO-1100: Engines one schema apart keep syncing across a step an older Engine
   # can sync across, instead of pausing on any difference.
   describe "one schema apart" do
-    test "a peer one schema behind or one ahead that names this one is compatible; others pause" do
+    test "the wiki key change pauses older peers and only a declared bridge admits a newer peer" do
       local = Sync.engine_info()["migration"]
-      assert OptimalEngine.Store.Migrations.sync_bridgeable?(local)
-      assert Sync.engine_info()["bridges"] == [local - 1]
+      assert OptimalEngine.Store.Migrations.sync_bridgeable?(96)
+      refute OptimalEngine.Store.Migrations.sync_bridgeable?(97)
+      assert Sync.engine_info()["bridges"] == []
 
       assert :ok = Sync.compatible(%{"migration" => local})
-      assert :ok = Sync.compatible(%{"migration" => local - 1})
+      assert {:error, {:version_mismatch, _}} = Sync.compatible(%{"migration" => local - 1})
       assert :ok = Sync.compatible(%{"migration" => local + 1, "bridges" => [local]})
       assert :ok = Sync.compatible(%{"migration" => local + 1, "sync_bridges" => [local]})
 

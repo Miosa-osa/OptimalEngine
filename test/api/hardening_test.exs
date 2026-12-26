@@ -124,6 +124,104 @@ defmodule OptimalEngine.API.HardeningTest do
     assert call(:post, "/api/assets", writer, upload).status == 201
   end
 
+  test "live updates follow the authenticated subscriber in the selected tenant", ctx do
+    alias OptimalEngine.Memory.Surfacer
+    one = key(ctx.tenant, ["read", "write"], [ctx.workspace])
+    two = key(ctx.tenant, ["read", "write"], [ctx.workspace])
+    url = "/api/subscriptions?workspace=" <> ctx.workspace
+    body = %{"workspace" => ctx.workspace, "webhook_headers" => %{"X-Example" => "private-fixture"}}
+    response = call(:post, "/api/subscriptions", one, body)
+    assert response.status == 201
+    sub = Jason.decode!(response.resp_body)
+    assert sub["tenant_id"] == ctx.tenant
+    assert is_binary(sub["principal_id"])
+    refute response.resp_body =~ "private-fixture"
+    id = sub["id"]
+    assert %{"subscriptions" => [%{"id" => ^id}]} = Jason.decode!(call(:get, url, one).resp_body)
+
+    assert %{"subscriptions" => [], "pagination" => %{"total" => 0}} =
+             Jason.decode!(call(:get, url, two).resp_body)
+
+    assert call(:post, "/api/subscriptions/#{id}/pause", two, body).status == 404
+    assert call(:delete, "/api/subscriptions/#{id}?workspace=#{ctx.workspace}", two).status == 404
+    signal = %{"workspace" => ctx.workspace, "subscription" => id, "slug" => "dispatch"}
+    assert call(:post, "/api/surface/test", two, signal).status == 404
+
+    assert call(:get, "/api/surface/stream?workspace=#{ctx.workspace}&subscription=#{id}", two).status ==
+             404
+
+    Surfacer.subscribe(id, self())
+    Surfacer.subscribe(id, self())
+    assert Surfacer.listener_stats()[id] == 1
+    assert call(:post, "/api/surface/test", one, signal).status == 204
+    assert_receive {:surface, %{subscription_id: ^id, envelope: %{slug: "dispatch"}}}, 2000
+    Surfacer.unsubscribe(id, self())
+    refute Map.has_key?(Surfacer.listener_stats(), id)
+    assert call(:post, "/api/subscriptions/#{id}/pause", one, body).status == 204
+    assert call(:post, "/api/surface/test", one, signal).status == 404
+    assert call(:post, "/api/subscriptions/#{id}/resume", one, body).status == 204
+    assert call(:delete, "/api/subscriptions/#{id}?workspace=#{ctx.workspace}", one).status == 204
+  end
+
+  test "subscriptions cannot move to another owner or workspace during an upsert", ctx do
+    alias OptimalEngine.Memory.Subscription
+
+    opts = %{
+      workspace_id: ctx.workspace,
+      principal_id: "alice",
+      scope: :topic,
+      scope_value: "accounts/a?b&c"
+    }
+
+    assert {:ok, sub} = Subscription.create(opts)
+    refute sub.id =~ "accounts"
+    assert {:ok, %{id: id}} = Subscription.create(opts)
+    assert id == sub.id
+
+    for attrs <- [%{workspace_id: "default"}, %{tenant_id: "default"}, %{principal_id: "bob"}] do
+      assert {:error, :scope_conflict} =
+               Subscription.create(Map.merge(opts, Map.put(attrs, :id, id)))
+    end
+
+    assert {:ok, ^sub} = Subscription.get(ctx.tenant, id)
+  end
+
+  test "events never cross tenant, audience or category boundaries", ctx do
+    alias OptimalEngine.Memory.{Surfacer, Subscription}
+
+    {:ok, sub} =
+      Subscription.create(%{
+        tenant_id: ctx.tenant,
+        workspace_id: ctx.workspace,
+        scope: :audience,
+        scope_value: "engineering",
+        categories: [:procedures]
+      })
+
+    id = sub.id
+    Surfacer.subscribe(id, self())
+
+    for {tenant, audience, slug} <- [
+          {"default", "engineering", "playbook-wrong-tenant"},
+          {ctx.tenant, "finance", "playbook-wrong-audience"},
+          {ctx.tenant, "engineering", "wrong-category"},
+          {ctx.tenant, "engineering", "playbook-correct"}
+        ] do
+      Surfacer.notify_wiki_updated(ctx.workspace, slug, tenant_id: tenant, audience: audience)
+    end
+
+    assert_receive {:surface, %{subscription_id: ^id, envelope: %{slug: "playbook-correct"}}}, 2000
+    refute_received {:surface, _}
+
+    assert {:ok, [["playbook-correct"]]} =
+             Store.raw_query(
+               "SELECT envelope_slug FROM surfacing_events WHERE subscription_id = ?1",
+               [id]
+             )
+
+    Surfacer.unsubscribe(id, self())
+  end
+
   test "subscription ids from another tenant or workspace are not found", ctx do
     {:ok, sub} =
       OptimalEngine.Memory.Subscription.create(%{workspace_id: ctx.workspace, scope: :workspace})

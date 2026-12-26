@@ -40,6 +40,7 @@ defmodule OptimalEngine.API.Router do
   alias OptimalEngine.Health
   alias OptimalEngine.Insight.Health, as: HealthDiagnostics
   alias OptimalEngine.Graph.Reflector, as: Reflector
+  alias OptimalEngine.Memory.Versioned
   alias OptimalEngine.MemoryCore.ContextPackage
   alias OptimalEngine.Pipeline.EntityFilter
   alias OptimalEngine.Pipeline.Intake
@@ -68,6 +69,7 @@ defmodule OptimalEngine.API.Router do
   # Then: every plug below reads the decoded segments the router matches, and
   # a path that hides a route's literal behind escapes is refused.
   plug(OptimalEngine.API.PathPlug)
+  plug(OptimalEngine.API.LibraryPage)
   plug(OptimalEngine.API.VersionPlug)
   plug(OptimalEngine.API.ClientCompatibilityPlug)
   plug(:match)
@@ -342,7 +344,8 @@ defmodule OptimalEngine.API.Router do
     memory_embedding_provider_model = query_param(conn, "memory_embedding_provider_model", nil)
     memory_inference_embedding_model = query_param(conn, "memory_inference_embedding_model", nil)
     memory_query_prefix = query_param(conn, "memory_query_prefix", "")
-    memory_search_mode = query_param(conn, "memory_search_mode", "hybrid")
+    # Leave the default to Search so a lexical request stays local to the text index.
+    memory_search_mode = query_param(conn, "memory_search_mode", nil)
     as_of = query_param(conn, "as_of", nil)
     mode = search_mode(query_param(conn, "mode", nil))
     full_content? = query_param(conn, "content", "full") != "snippet"
@@ -892,7 +895,11 @@ defmodule OptimalEngine.API.Router do
 
   defp chunk_embedding_status(conn, workspace) do
     with {:ok, workspace_id} <- maintenance_workspace(conn, workspace),
-         {:ok, status} <- OptimalEngine.Embed.ChunkBackfill.status(workspace_id: workspace_id),
+         {:ok, status} <-
+           OptimalEngine.Embed.ChunkBackfill.status(
+             workspace_id: workspace_id,
+             tenant_id: conn.assigns[:current_tenant] || "default"
+           ),
          {:ok, job} <- OptimalEngine.Maintenance.active(:chunk_embeddings, workspace_id) do
       json(
         conn,
@@ -1928,40 +1935,39 @@ defmodule OptimalEngine.API.Router do
     workspace = query_param(conn, "workspace", "default")
     {offset, limit} = Pagination.parse(conn)
 
-    total =
-      case Wiki.count(tenant, workspace),
-        do: (
-          {:ok, n} -> n
-          _ -> 0
-        )
-
-    case Wiki.list(tenant, workspace, limit: limit, offset: offset) do
-      {:ok, pages} ->
-        formatted =
-          Enum.map(pages, fn p ->
-            %{
-              slug: p.slug,
-              audience: p.audience,
-              version: p.version,
-              last_curated: p.last_curated,
-              curated_by: p.curated_by,
-              size_bytes: byte_size(p.body || ""),
-              workspace_id: p.workspace_id
-            }
-          end)
-
-        pagination = Pagination.wrap(formatted, total, offset, limit)
-
-        json(conn, %{
-          tenant_id: tenant,
-          workspace_id: workspace,
-          pages: formatted,
-          pagination: pagination.pagination
-        })
-
-      _ ->
-        json(conn, %{pages: [], pagination: Pagination.wrap([], 0, offset, limit).pagination})
+    read = fn start, size ->
+      case Wiki.list(tenant, workspace, limit: size, offset: start) do
+        {:ok, pages} -> pages
+        _ -> []
+      end
     end
+
+    {pages, total, opts} =
+      visible_page(
+        Reader.scope(conn),
+        workspace,
+        offset,
+        limit,
+        read,
+        &ReadScope.readable_pages(&1, workspace, &2),
+        fn -> Wiki.count(tenant, workspace) end
+      )
+
+    items =
+      Enum.map(pages, fn p ->
+        p
+        |> Map.take([:slug, :audience, :version, :last_curated, :curated_by, :workspace_id])
+        |> Map.put(:size_bytes, byte_size(p.body || ""))
+      end)
+
+    page = Pagination.wrap(items, total, offset, limit, opts)
+
+    json(conn, %{
+      tenant_id: tenant,
+      workspace_id: workspace,
+      pages: items,
+      pagination: page.pagination
+    })
   end
 
   # GET /api/wiki/stale?workspace=X&tenant=Y
@@ -1971,7 +1977,8 @@ defmodule OptimalEngine.API.Router do
     workspace = query_param(conn, "workspace", "default")
     tenant = query_param(conn, "tenant", "default")
 
-    pages = OptimalEngine.Wiki.Scheduler.stale_pages(workspace, tenant_id: tenant)
+    stale = OptimalEngine.Wiki.Scheduler.stale_pages(workspace, tenant_id: tenant)
+    pages = ReadScope.readable_pages(Reader.scope(conn), workspace, stale)
 
     now = DateTime.utc_now()
 
@@ -2012,9 +2019,9 @@ defmodule OptimalEngine.API.Router do
         send_resp(conn, 400, Jason.encode!(%{error: "slug is required"}))
 
       true ->
-        case Wiki.latest(tenant, slug, audience, workspace) do
+        case readable_wiki_page(conn, tenant, workspace, slug, audience) do
           {:ok, page} ->
-            OptimalEngine.Wiki.Scheduler.force_run(workspace)
+            OptimalEngine.Wiki.Scheduler.force_run(page)
 
             conn
             |> put_resp_content_type("application/json")
@@ -2044,56 +2051,42 @@ defmodule OptimalEngine.API.Router do
   # and "contradictions" would otherwise be matched as a slug.
   get "/api/wiki/contradictions" do
     workspace = query_param(conn, "workspace", "default")
+    tenant = query_param(conn, "tenant", "default")
     {offset, limit} = Pagination.parse(conn)
 
-    count_sql = """
-    SELECT COUNT(*)
-    FROM surfacing_events
-    WHERE workspace_id = ?1
-      AND category = 'contradictions'
-      AND datetime(pushed_at) >= datetime('now', '-90 days')
+    from = """
+     FROM surfacing_events
+     WHERE workspace_id = ?1 AND tenant_id = ?2 AND category = 'contradictions'
+       AND datetime(pushed_at) >= datetime('now', '-90 days')
     """
 
-    total =
-      case Store.raw_query(count_sql, [workspace]) do
-        {:ok, [[n]]} -> n
-        _ -> 0
-      end
+    count = fn ->
+      with {:ok, [[n]]} <- Store.raw_query("SELECT COUNT(*)" <> from, [workspace, tenant]),
+           do: {:ok, n}
+    end
 
-    sql = """
-    SELECT envelope_slug, metadata, score, pushed_at
-    FROM surfacing_events
-    WHERE workspace_id = ?1
-      AND category = 'contradictions'
-      AND datetime(pushed_at) >= datetime('now', '-90 days')
-    ORDER BY pushed_at DESC
-    LIMIT ?2 OFFSET ?3
-    """
+    read = fn start, size ->
+      sql =
+        "SELECT envelope_slug, metadata, score, pushed_at" <>
+          from <>
+          " ORDER BY pushed_at DESC, id DESC LIMIT ?3 OFFSET ?4"
 
-    rows =
-      case Store.raw_query(sql, [workspace, limit, offset]) do
-        {:ok, r} -> r
+      case Store.raw_query(sql, [workspace, tenant, size, start]) do
+        {:ok, rows} -> Enum.map(rows, &contradiction_row/1)
         _ -> []
       end
+    end
 
-    items =
-      Enum.map(rows, fn [slug, metadata_json, score, pushed_at] ->
-        meta =
-          case Jason.decode(metadata_json || "{}") do
-            {:ok, m} -> m
-            _ -> %{}
-          end
+    keep = fn
+      nil, rows -> rows
+      reader, rows -> readable_citations(rows, reader, workspace, tenant)
+    end
 
-        %{
-          page_slug: slug,
-          contradictions: Map.get(meta, "contradictions", []),
-          entities: Map.get(meta, "entities", []),
-          score: score,
-          detected_at: pushed_at
-        }
-      end)
+    {rows, total, opts} =
+      visible_page(Reader.scope(conn), workspace, offset, limit, read, keep, count)
 
-    pagination = Pagination.wrap(items, total, offset, limit)
+    items = Enum.map(rows, & &1.item)
+    pagination = Pagination.wrap(items, total, offset, limit, opts)
 
     json(conn, %{
       workspace_id: workspace,
@@ -2110,14 +2103,61 @@ defmodule OptimalEngine.API.Router do
     audience = query_param(conn, "audience", "default")
     format = query_param(conn, "format", "markdown") |> parse_atom(:markdown)
 
-    case Wiki.latest(tenant, slug, audience, workspace) do
-      {:ok, page} ->
-        if ReadScope.readable_page?(Reader.scope(conn), page),
-          do: render_wiki_page(conn, page, format),
-          else: send_resp(conn, 404, Jason.encode!(%{error: "page not found"}))
+    case readable_wiki_page(conn, tenant, workspace, slug, audience) do
+      {:ok, page} -> render_wiki_page(conn, page, format)
+      _ -> send_resp(conn, 404, Jason.encode!(%{error: "page not found"}))
+    end
+  end
 
-      _ ->
-        send_resp(conn, 404, Jason.encode!(%{error: "page not found"}))
+  defp contradiction_row([slug, metadata, score, pushed_at]) do
+    meta = decode_json_meta(metadata)
+
+    %{
+      wiki_slug: slug,
+      audience: meta["audience"] || "default",
+      item: %{
+        page_slug: slug,
+        contradictions: Map.get(meta, "contradictions", []),
+        entities: Map.get(meta, "entities", []),
+        score: score,
+        detected_at: pushed_at
+      }
+    }
+  end
+
+  defp readable_wiki_page(conn, tenant, workspace, slug, audience) do
+    reader = read_access(conn)
+
+    with true <- reader != :write_only,
+         {:ok, page} <- Wiki.latest(tenant, slug, audience, workspace),
+         true <- ReadScope.readable_page?(reader, page) do
+      {:ok, page}
+    else
+      false -> {:error, :not_found}
+      error -> error
+    end
+  end
+
+  # Count offsets after filtering. A reader gets one extra visible row to
+  # establish has_more, without exposing a count of hidden matches.
+  defp visible_page(reader, workspace, offset, limit, read, keep, count) do
+    if ReadScope.filtering?(reader) do
+      need = offset + limit + 1
+
+      rows =
+        ReadScope.shared(reader, workspace, fn shared ->
+          ReadScope.scan(need, read, &keep.(shared, &1), batch: min(max(need, 50), 200))
+        end)
+
+      {Enum.slice(rows, offset, limit), length(rows), has_more: length(rows) >= need}
+    else
+      total =
+        case count.() do
+          {:ok, n} -> n
+          _ -> 0
+        end
+
+      {keep.(reader, read.(offset, limit)), total, []}
     end
   end
 
@@ -2739,30 +2779,27 @@ defmodule OptimalEngine.API.Router do
 
   # GET /api/subscriptions?workspace=default
   get "/api/subscriptions" do
-    workspace_id = query_param(conn, "workspace", OptimalEngine.Workspace.default_id())
+    workspace_id = conn.assigns[:workspace_id] || OptimalEngine.Workspace.default_id()
     {offset, limit} = Pagination.parse(conn)
 
-    total =
-      case OptimalEngine.Memory.Subscription.count(workspace_id: workspace_id) do
-        {:ok, n} -> n
-        _ -> 0
-      end
+    scope = [
+      workspace_id: workspace_id,
+      tenant_id: conn.assigns[:current_tenant] || "default",
+      principal_id: subscriber(conn)
+    ]
 
-    case OptimalEngine.Memory.Subscription.list(
-           workspace_id: workspace_id,
-           limit: limit,
-           offset: offset
-         ) do
-      {:ok, subs} ->
-        formatted = Enum.map(subs, &subscription_to_map/1)
-        pagination = Pagination.wrap(formatted, total, offset, limit)
+    with {:ok, total} <- OptimalEngine.Memory.Subscription.count(scope),
+         {:ok, subs} <-
+           OptimalEngine.Memory.Subscription.list([limit: limit, offset: offset] ++ scope) do
+      formatted = Enum.map(subs, &subscription_to_map/1)
+      pagination = Pagination.wrap(formatted, total, offset, limit)
 
-        json(conn, %{
-          workspace_id: workspace_id,
-          subscriptions: formatted,
-          pagination: pagination.pagination
-        })
-
+      json(conn, %{
+        workspace_id: workspace_id,
+        subscriptions: formatted,
+        pagination: pagination.pagination
+      })
+    else
       {:error, reason} ->
         send_resp(conn, 500, Jason.encode!(%{error: inspect(reason)}))
     end
@@ -2770,10 +2807,18 @@ defmodule OptimalEngine.API.Router do
 
   # POST /api/subscriptions
   # Body: {"workspace": "default", "scope": "topic", "scope_value": "pricing",
-  #        "categories": ["recent_actions","ownership"], "principal_id": "alice",
+  #        "categories": ["recent_actions","ownership"],
   #        "webhook_url": "https://…", "webhook_secret": "s3cr3t",
   #        "webhook_headers": {"x-custom": "value"}}
   post "/api/subscriptions" do
+    if read_access(conn) == :write_only do
+      send_resp(conn, 403, Jason.encode!(%{error: "permission_scope_denied"}))
+    else
+      create_subscription(conn)
+    end
+  end
+
+  defp create_subscription(conn) do
     body = conn.body_params || %{}
 
     # Collect webhook fields into metadata (stored as JSON in the metadata column)
@@ -2788,9 +2833,10 @@ defmodule OptimalEngine.API.Router do
 
     attrs =
       %{
-        workspace_id: Map.get(body, "workspace", OptimalEngine.Workspace.default_id()),
-        principal_id: Map.get(body, "principal_id"),
-        scope: parse_atom(Map.get(body, "scope", "workspace"), :workspace),
+        workspace_id: conn.assigns[:workspace_id] || OptimalEngine.Workspace.default_id(),
+        tenant_id: conn.assigns[:current_tenant] || "default",
+        principal_id: subscriber(conn),
+        scope: parse_atom(Map.get(body, "scope", "workspace"), :invalid),
         scope_value: Map.get(body, "scope_value"),
         activity: Map.get(body, "activity"),
         metadata: merged_metadata
@@ -2810,30 +2856,12 @@ defmodule OptimalEngine.API.Router do
 
   # POST /api/subscriptions/:id/pause
   post "/api/subscriptions/:id/pause" do
-    with {:ok, _sub} <- owned_subscription(conn, id),
-         :ok <- OptimalEngine.Memory.Subscription.pause(id) do
-      send_resp(conn, 204, "")
-    else
-      {:error, :not_found} ->
-        send_resp(conn, 404, Jason.encode!(%{error: "subscription not found"}))
-
-      other ->
-        send_resp(conn, 500, Jason.encode!(%{error: inspect(other)}))
-    end
+    mutate_subscription(conn, id, &OptimalEngine.Memory.Subscription.pause/1)
   end
 
   # POST /api/subscriptions/:id/resume
   post "/api/subscriptions/:id/resume" do
-    with {:ok, _sub} <- owned_subscription(conn, id),
-         :ok <- OptimalEngine.Memory.Subscription.resume(id) do
-      send_resp(conn, 204, "")
-    else
-      {:error, :not_found} ->
-        send_resp(conn, 404, Jason.encode!(%{error: "subscription not found"}))
-
-      other ->
-        send_resp(conn, 500, Jason.encode!(%{error: inspect(other)}))
-    end
+    mutate_subscription(conn, id, &OptimalEngine.Memory.Subscription.resume/1)
   end
 
   # POST /api/subscriptions/:id/test-webhook
@@ -2880,16 +2908,7 @@ defmodule OptimalEngine.API.Router do
 
   # DELETE /api/subscriptions/:id
   delete "/api/subscriptions/:id" do
-    with {:ok, _sub} <- owned_subscription(conn, id),
-         :ok <- OptimalEngine.Memory.Subscription.delete(id) do
-      send_resp(conn, 204, "")
-    else
-      {:error, :not_found} ->
-        send_resp(conn, 404, Jason.encode!(%{error: "subscription not found"}))
-
-      other ->
-        send_resp(conn, 500, Jason.encode!(%{error: inspect(other)}))
-    end
+    mutate_subscription(conn, id, &OptimalEngine.Memory.Subscription.delete/1)
   end
 
   # POST /api/surface/test  body: {"subscription":"sub:...","slug":"customer-portal-pricing-decision"}
@@ -2907,8 +2926,10 @@ defmodule OptimalEngine.API.Router do
         send_resp(conn, 400, Jason.encode!(%{error: "slug required"}))
 
       true ->
-        OptimalEngine.Memory.Surfacer.test_push(sub_id, slug)
-        send_resp(conn, 204, "")
+        with_active_subscription(conn, sub_id, fn sub ->
+          OptimalEngine.Memory.Surfacer.test_push(sub.id, slug, sub.tenant_id)
+          send_resp(conn, 204, "")
+        end)
     end
   end
 
@@ -2921,10 +2942,12 @@ defmodule OptimalEngine.API.Router do
     if sub_id == "" do
       send_resp(conn, 400, Jason.encode!(%{error: "subscription query param required"}))
     else
-      conn = stream_init(conn)
-      OptimalEngine.Memory.Surfacer.subscribe(sub_id, self())
-      send_sse(conn, "ready", %{subscription: sub_id})
-      stream_loop(conn, sub_id)
+      with_active_subscription(conn, sub_id, fn sub ->
+        conn = stream_init(conn)
+        OptimalEngine.Memory.Surfacer.subscribe(sub.id, self())
+        send_sse(conn, "ready", %{subscription: sub.id})
+        stream_loop(conn, sub.id)
+      end)
     end
   end
 
@@ -2940,22 +2963,10 @@ defmodule OptimalEngine.API.Router do
     if not (is_binary(content) and content != "") do
       send_resp(conn, 400, Jason.encode!(%{error: "content is required"}))
     else
-      workspace_id = Map.get(body, "workspace", "default")
+      case OptimalEngine.Memory.create(memory_attrs(conn, body)) do
+        {:error, reason} when reason in [:duplicate_content, :source_scope_conflict] ->
+          send_resp(conn, 409, Jason.encode!(%{error: "memory_conflict"}))
 
-      attrs =
-        %{
-          content: content,
-          workspace_id: workspace_id,
-          tenant_id: Map.get(body, "tenant", OptimalEngine.Tenancy.Tenant.default_id()),
-          actor_id: Actor.of(conn, body)
-        }
-        |> maybe_put(:is_static, Map.get(body, "is_static"))
-        |> maybe_put(:audience, Map.get(body, "audience"))
-        |> maybe_put(:citation_uri, Map.get(body, "citation_uri"))
-        |> maybe_put(:source_chunk_id, Map.get(body, "source_chunk_id"))
-        |> maybe_put(:metadata, Map.get(body, "metadata"))
-
-      case OptimalEngine.Memory.create(attrs) do
         {:ok, mem} ->
           conn
           |> put_resp_content_type("application/json")
@@ -3004,21 +3015,7 @@ defmodule OptimalEngine.API.Router do
     if not (is_binary(content) and content != "") do
       send_resp(conn, 400, Jason.encode!(%{error: "content is required"}))
     else
-      attrs =
-        %{
-          content: content,
-          workspace_id: Map.get(body, "workspace", Map.get(body, "workspace_id", "default"))
-        }
-        |> maybe_put(:tenant_id, Map.get(body, "tenant", Map.get(body, "tenant_id")))
-        |> maybe_put(:is_static, Map.get(body, "is_static"))
-        |> maybe_put(:audience, Map.get(body, "audience"))
-        |> maybe_put(:citation_uri, Map.get(body, "citation_uri"))
-        |> maybe_put(:source_chunk_id, Map.get(body, "source_chunk_id"))
-        |> maybe_put(:metadata, Map.get(body, "metadata"))
-        |> Map.put(:actor_id, Actor.of(conn, body))
-        |> maybe_put(:access_policy_id, Map.get(body, "access_policy_id"))
-        |> maybe_put(:security_labels, string_list_param(body, "security_labels"))
-        |> maybe_put(:partition_ids, string_list_param(body, "partition_ids"))
+      attrs = memory_attrs(conn, body)
 
       opts =
         [
@@ -3032,6 +3029,9 @@ defmodule OptimalEngine.API.Router do
         |> reject_nil_keyword()
 
       case OptimalEngine.Memory.remember(attrs, opts) do
+        {:error, reason} when reason in [:duplicate_content, :source_scope_conflict] ->
+          send_resp(conn, 409, Jason.encode!(%{error: "memory_conflict"}))
+
         {:ok, result} ->
           json(conn, memory_intake_result_to_map(result))
 
@@ -3071,10 +3071,11 @@ defmodule OptimalEngine.API.Router do
   # GET /api/memory/:id/versions — version chain for a memory (BEFORE bare /:id).
   # Returns: {memory_id, root_id, versions: [...]} in chronological order.
   get "/api/memory/:id/versions" do
-    with_memory(conn, id, :read, fn conn, _memory, _inherited ->
-      case OptimalEngine.Memory.versions(id) do
-        {:ok, vs} ->
-          root_id = vs |> List.first() |> then(fn v -> v && v.root_memory_id end)
+    with_memory(conn, id, :read, fn conn, mem, _inherited ->
+      case Versioned.versions(id) do
+        {:ok, versions} ->
+          vs = Versioned.visible(Reader.scope(conn), mem.workspace_id, versions)
+          root_id = if Enum.any?(vs, &(&1.id == mem.root_memory_id)), do: mem.root_memory_id
 
           json(conn, %{
             memory_id: id,
@@ -3094,11 +3095,24 @@ defmodule OptimalEngine.API.Router do
   # GET /api/memory/:id/relations — inbound + outbound relation graph (BEFORE bare /:id).
   # Returns: {memory_id, inbound: [...], outbound: [...]}
   get "/api/memory/:id/relations" do
-    with_memory(conn, id, :read, fn conn, _memory, _inherited ->
+    with_memory(conn, id, :read, fn conn, mem, _inherited ->
       case OptimalEngine.Memory.relations(id) do
         {:ok, rels} ->
-          {inbound, outbound} =
-            Enum.split_with(rels, fn r -> to_string(r.target_id) == id end)
+          other = fn r ->
+            if r.source_memory_id == id, do: r.target_memory_id, else: r.source_memory_id
+          end
+
+          {visible, _} =
+            ReadScope.filter(
+              Reader.scope(conn),
+              mem.workspace_id,
+              "memories",
+              rels,
+              other,
+              &"optimal://memory/#{mem.workspace_id}/#{other.(&1)}"
+            )
+
+          {inbound, outbound} = Enum.split_with(visible, &(&1.direction == :inbound))
 
           json(conn, %{memory_id: id, inbound: inbound, outbound: outbound})
 
@@ -3115,26 +3129,12 @@ defmodule OptimalEngine.API.Router do
   # another workspace of the tenant is labeled with its source.
   get "/api/memory/:id" do
     with_memory(conn, id, :read_policy, fn conn, mem, inherited? ->
-      cond do
-        not ReadScope.visible?(
-          Reader.scope(conn),
-          mem.workspace_id,
-          "memories",
-          mem.id,
-          "optimal://memory/#{mem.workspace_id}/#{mem.id}"
-        ) ->
-          memory_not_found(conn)
+      item = memory_to_map(mem)
 
-        inherited? ->
-          json(
-            conn,
-            mem
-            |> memory_to_map()
-            |> Map.merge(%{inherited: true, source_workspace_id: mem.workspace_id})
-          )
-
-        true ->
-          json(conn, memory_to_map(mem))
+      if inherited? do
+        json(conn, Map.merge(item, %{inherited: true, source_workspace_id: mem.workspace_id}))
+      else
+        json(conn, item)
       end
     end)
   end
@@ -3178,51 +3178,16 @@ defmodule OptimalEngine.API.Router do
       |> OptimalEngine.Memory.list()
     end
 
-    # What the key may see of the memories read. What it may not see is left out
-    # and not counted: a count on a route that takes a query tells a key which
-    # hidden memories match.
-    visible = fn scope, memories ->
-      {kept, _withheld} =
-        ReadScope.filter(
-          scope,
-          workspace_id,
-          "memories",
-          memories,
-          & &1.id,
-          &"optimal://memory/#{&1.workspace_id}/#{&1.id}"
-        )
-
-      kept
-    end
-
-    all_memories = fn ->
-      case OptimalEngine.Memory.count(filter_opts) do
-        {:ok, n} -> n
-        _ -> 0
-      end
-    end
-
     {memories, total, wrap_opts} =
-      if ReadScope.filtering?(reader) do
-        # A key whose grants or access lists cut the list is shown a full page of
-        # what it may see, and `offset` counts those: the list is read on until
-        # the page and one more are found. The total of a key whose grants cut
-        # is what was found, which names no hidden memory; a key granted `*`
-        # keeps the count of the workspace.
-        found =
-          ReadScope.shared(reader, workspace_id, fn shared ->
-            ReadScope.scan(offset + limit + 1, read, &visible.(shared, &1),
-              batch: min(max(offset + limit + 1, 50), 200)
-            )
-          end)
-
-        total = if ReadScope.grants_cut?(reader), do: length(found), else: all_memories.()
-
-        {found |> Enum.drop(offset) |> Enum.take(limit), total,
-         has_more: length(found) > offset + limit}
-      else
-        {visible.(reader, read.(offset, limit)), all_memories.(), []}
-      end
+      visible_page(
+        reader,
+        workspace_id,
+        offset,
+        limit,
+        read,
+        &Versioned.visible(&1, workspace_id, &2),
+        fn -> OptimalEngine.Memory.count(filter_opts) end
+      )
 
     formatted = Enum.map(memories, &memory_to_map/1)
     pagination = Pagination.wrap(formatted, total, offset, limit, wrap_opts)
@@ -3292,18 +3257,19 @@ defmodule OptimalEngine.API.Router do
   # Body: {"slug": "my-page", "audience"?: "default", "workspace"?: "default"}
   # Returns: 200 + updated page, 404 if memory not found.
   post "/api/memory/:id/promote" do
-    with_memory(conn, id, :write, fn conn, _memory, _inherited ->
+    with_memory(conn, id, :write, fn conn, mem, _inherited ->
       body = conn.body_params || %{}
       slug = Map.get(body, "slug")
 
       if not (is_binary(slug) and slug != "") do
         send_resp(conn, 400, Jason.encode!(%{error: "slug is required"}))
       else
-        workspace_id = Map.get(body, "workspace", "default")
-        audience = Map.get(body, "audience", "default")
-        tenant_id = Map.get(body, "tenant", "default")
-
-        opts = [workspace_id: workspace_id, tenant_id: tenant_id, audience: audience]
+        opts = [
+          workspace_id: mem.workspace_id,
+          tenant_id: mem.tenant_id,
+          audience: body["audience"] || "default",
+          read_scope: Reader.scope(conn)
+        ]
 
         case OptimalEngine.Memory.WikiBridge.promote_memory_to_wiki(id, slug, opts) do
           {:ok, page} ->
@@ -4116,7 +4082,22 @@ defmodule OptimalEngine.API.Router do
     requested = Map.get(body, "name") || Map.get(body, "path")
 
     with {:ok, target_path} <- OptimalEngine.Backup.resolve_target(requested) do
-      run_backup(conn, target_path, offsite: Map.get(body, "offsite", false) == true)
+      opts = [offsite: Map.get(body, "offsite", false) == true]
+
+      if body["async"] == true do
+        case Actor.engine_admin?(conn) && OptimalEngine.Backup.Jobs.start(target_path, opts) do
+          {:ok, job} ->
+            conn |> put_resp_header("location", job.status_url) |> put_status(202) |> json(job)
+
+          {:error, :busy} ->
+            conn |> put_status(409) |> json(%{error: "backup_in_progress"})
+
+          false ->
+            conn |> put_status(403) |> json(%{error: "engine_operator_required"})
+        end
+      else
+        run_backup(conn, target_path, opts)
+      end
     else
       {:error, {:outside_backup_dir, _dir}} ->
         send_resp(
@@ -4127,6 +4108,14 @@ defmodule OptimalEngine.API.Router do
 
       {:error, reason} ->
         send_resp(conn, 500, Jason.encode!(%{error: inspect(reason)}))
+    end
+  end
+
+  get "/api/backup/jobs/:id" do
+    case Actor.engine_admin?(conn) && OptimalEngine.Backup.Jobs.get(id) do
+      false -> conn |> put_status(403) |> json(%{error: "engine_operator_required"})
+      nil -> conn |> put_status(404) |> json(%{error: "not_found"})
+      job -> conn |> put_resp_header("cache-control", "no-store") |> json(job)
     end
   end
 
@@ -4203,10 +4192,15 @@ defmodule OptimalEngine.API.Router do
     name = Map.get(body, "name", "")
     kind = Map.get(body, "kind", "")
 
-    # The kind is request text: it is looked up among the node kinds and never
-    # becomes an atom.
+    # Look up request text among known kinds without creating atoms.
     with {:name, true} <- {:name, is_binary(name) and String.trim(name) != ""},
          {:kind, true} <- {:kind, is_binary(kind) and kind != ""},
+         {:fields, true} <-
+           {:fields,
+            Enum.all?(~w(slug parent_id node_type_id description), fn key ->
+              is_nil(body[key]) or
+                (is_binary(body[key]) and (key == "description" or String.trim(body[key]) != ""))
+            end)},
          {:ok, kind_atom} <- SafeAtom.fetch(kind, OptimalEngine.Topology.Node.kinds()) do
       slug =
         Map.get(body, "slug") ||
@@ -4219,17 +4213,23 @@ defmodule OptimalEngine.API.Router do
         slug: slug,
         name: name,
         kind: kind_atom,
-        workspace_id: Map.get(body, "workspace", "default"),
+        tenant_id: conn.assigns[:current_tenant] || "default",
+        workspace_id: conn.assigns[:workspace_id] || Map.get(body, "workspace", "default"),
+        parent_id: body["parent_id"],
+        node_type_id: body["node_type_id"],
         description: Map.get(body, "description")
       }
 
       case OptimalEngine.Topology.Node.upsert(attrs) do
         {:ok, node} ->
-          send_resp(
-            conn,
-            200,
-            Jason.encode!(%{ok: true, id: node.id, slug: node.slug, kind: kind})
-          )
+          json(conn, %{
+            ok: true,
+            id: node.id,
+            slug: node.slug,
+            kind: kind,
+            parent_id: node.parent_id,
+            node_type_id: node.node_type_id
+          })
 
         {:error, reason} ->
           send_resp(conn, 422, Jason.encode!(%{ok: false, error: inspect(reason)}))
@@ -4240,6 +4240,9 @@ defmodule OptimalEngine.API.Router do
 
       {:kind, false} ->
         send_resp(conn, 400, Jason.encode!(%{error: "kind is required"}))
+
+      {:fields, false} ->
+        send_resp(conn, 400, Jason.encode!(%{error: "Invalid node identifier or description"}))
 
       :error ->
         kinds = Enum.map_join(OptimalEngine.Topology.Node.kinds(), ", ", &Atom.to_string/1)
@@ -4794,6 +4797,37 @@ defmodule OptimalEngine.API.Router do
     end
   end
 
+  # Private library and approved team releases
+  alias OptimalEngine.API.LibraryAPI
+  post("/api/library/identity", do: LibraryAPI.handle(conn, :identity))
+  post("/api/library/release-plan", do: LibraryAPI.handle(conn, :plan))
+  post("/api/library/release", do: LibraryAPI.handle(conn, :release))
+  get("/api/library/releases/:id", do: LibraryAPI.handle(conn, {:download, id}))
+  post("/api/library/receive", do: LibraryAPI.handle(conn, :receive))
+  post("/api/library/terms", do: LibraryAPI.handle(conn, :term))
+  get("/api/library/terms", do: LibraryAPI.handle(conn, :terms))
+  post("/api/library/facts", do: LibraryAPI.handle(conn, :fact))
+  post("/api/library/retract", do: LibraryAPI.handle(conn, :retract))
+  get("/api/library/graph", do: LibraryAPI.handle(conn, :graph))
+  post("/api/library/access", do: LibraryAPI.handle(conn, :access))
+  post("/api/library/bind", do: LibraryAPI.handle(conn, :bind))
+  get("/api/library/projects", do: LibraryAPI.handle(conn, :projects))
+  get("/api/library/status", do: LibraryAPI.handle(conn, :status))
+  get("/api/library/search", do: LibraryAPI.handle(conn, :search))
+  post("/api/library/embed", do: LibraryAPI.handle(conn, :embed))
+  post("/api/library/reindex", do: LibraryAPI.handle(conn, :reindex))
+  get("/api/library/proposals", do: LibraryAPI.handle(conn, :proposals))
+  post("/api/library/proposals", do: LibraryAPI.handle(conn, :propose))
+  post("/api/library/review", do: LibraryAPI.handle(conn, :review))
+  post("/api/library/reference", do: LibraryAPI.handle(conn, :reference))
+  get("/api/library/proposals/:id", do: LibraryAPI.handle(conn, {:preview, id}))
+  get("/api/library/history/:id", do: LibraryAPI.handle(conn, {:history, id}))
+  post("/api/library/source-revisions", do: LibraryAPI.handle(conn, :update_source))
+  post("/api/library/erase", do: LibraryAPI.handle(conn, :erase))
+  post("/api/library/capture", do: LibraryAPI.handle(conn, :capture))
+  get("/api/library/documents", do: LibraryAPI.handle(conn, :documents))
+  get("/api/library/revisions/:id", do: LibraryAPI.handle(conn, {:revision, id}))
+
   # ── Operating layer (OptimalEngine.API.OperatingAPI) ──────────────────────
   alias OptimalEngine.API.OperatingAPI
 
@@ -5151,6 +5185,36 @@ defmodule OptimalEngine.API.Router do
     }
   end
 
+  # A key that may only write cannot recover an earlier row by repeating
+  # its text. The reader is always bound by the server.
+  defp read_access(conn) do
+    case conn.assigns[:current_api_key] do
+      nil ->
+        nil
+
+      key ->
+        if "read" in key.scopes or "*" in key.scopes, do: Reader.scope(conn), else: :write_only
+    end
+  end
+
+  defp memory_attrs(conn, body) do
+    %{
+      content: body["content"],
+      workspace_id: body["workspace"] || body["workspace_id"] || "default",
+      actor_id: Actor.of(conn, body),
+      read_scope: read_access(conn)
+    }
+    |> maybe_put(:tenant_id, body["tenant"] || body["tenant_id"])
+    |> maybe_put(:is_static, body["is_static"])
+    |> maybe_put(:audience, body["audience"])
+    |> maybe_put(:citation_uri, body["citation_uri"])
+    |> maybe_put(:source_chunk_id, body["source_chunk_id"])
+    |> maybe_put(:metadata, body["metadata"])
+    |> maybe_put(:access_policy_id, body["access_policy_id"])
+    |> maybe_put(:security_labels, string_list_param(body, "security_labels"))
+    |> maybe_put(:partition_ids, string_list_param(body, "partition_ids"))
+  end
+
   defp memory_intake_result_to_map(result) do
     %{
       action: Atom.to_string(result.action),
@@ -5277,22 +5341,38 @@ defmodule OptimalEngine.API.Router do
     |> Enum.any?(&match?({:ok, %{type: :symlink}}, File.lstat(&1)))
   end
 
-  # A subscription is reachable only from its own tenant and, for a scoped
-  # key, from a key that covers its workspace; anything else is not found.
+  # Two keys for one human may have different grants. Bind the feed to the
+  # issuing key and resolve its principal again when checking individual rows.
+  defp subscriber(%{assigns: %{current_api_key: %ApiKey{id: id}}}), do: "api_key:" <> id
+  defp subscriber(conn), do: Actor.of(conn)
+
+  defp mutate_subscription(conn, id, mutate) do
+    with {:ok, sub} <- owned_subscription(conn, id), :ok <- mutate.(sub) do
+      send_resp(conn, 204, "")
+    else
+      {:error, :not_found} ->
+        send_resp(conn, 404, Jason.encode!(%{error: "subscription not found"}))
+
+      _ ->
+        send_resp(conn, 500, Jason.encode!(%{error: "subscription update failed"}))
+    end
+  end
+
+  defp with_active_subscription(conn, id, callback) do
+    with {:ok, %{status: :active} = sub} <- owned_subscription(conn, id),
+         true <- is_nil(conn.assigns[:current_api_key]) or sub.principal_id == subscriber(conn) do
+      callback.(sub)
+    else
+      _ -> send_resp(conn, 404, Jason.encode!(%{error: "subscription not found"}))
+    end
+  end
+
   defp owned_subscription(conn, id) do
-    with {:ok, [[workspace_id]]} <-
-           OptimalEngine.Store.raw_query(
-             "SELECT workspace_id FROM surfacing_subscriptions WHERE id = ?1",
-             [id]
-           ),
-         true <- workspace_reachable?(conn, workspace_id),
-         {:ok, subs} <-
-           OptimalEngine.Memory.Subscription.list(
-             workspace_id: workspace_id,
-             status: :all,
-             limit: 100_000
-           ),
-         %{} = sub <- Enum.find(subs, &(&1.id == id)) do
+    tenant = conn.assigns[:current_tenant] || "default"
+
+    with {:ok, sub} <- OptimalEngine.Memory.Subscription.get(tenant, id),
+         true <- sub.principal_id in [nil, subscriber(conn)],
+         true <- workspace_reachable?(conn, sub.workspace_id) do
       {:ok, sub}
     else
       _ -> {:error, :not_found}
@@ -5305,15 +5385,13 @@ defmodule OptimalEngine.API.Router do
 
     tenant_ok =
       case OptimalEngine.Workspace.get(workspace_id) do
-        {:ok, workspace} -> workspace.tenant_id == tenant
-        _ -> tenant == "default"
+        {:ok, workspace} -> workspace.tenant_id == tenant and workspace.status == :active
+        {:error, :not_found} -> tenant == "default"
+        _ -> false
       end
 
-    scope_ok =
-      is_nil(key) or "*" in (key.workspace_scope || []) or
-        workspace_id in (key.workspace_scope || [])
-
-    tenant_ok and scope_ok
+    tenant_ok and OptimalEngine.Scope.serves?(workspace_id) and
+      OptimalEngine.API.WorkspaceAuthPlug.key_holds?(key, workspace_id)
   end
 
   defp write_upload_tempfile(bytes, filename) when is_binary(bytes) do
@@ -5554,7 +5632,7 @@ defmodule OptimalEngine.API.Router do
 
           key_covers_workspace?(conn.assigns[:current_api_key], mem.workspace_id) and
               named in [nil, mem.workspace_id] ->
-            fun.(conn, mem, false)
+            with_visible_memory(conn, mem, false, fun)
 
           OptimalEngine.OrgPolicy.readable?(
             tenant_id,
@@ -5563,7 +5641,7 @@ defmodule OptimalEngine.API.Router do
             actor: Actor.of(conn)
           ) ->
             if access == :read_policy,
-              do: fun.(conn, mem, true),
+              do: with_visible_memory(conn, mem, true, fun),
               else: send_resp(conn, 403, Jason.encode!(%{error: "workspace_scope_denied"}))
 
           true ->
@@ -5575,6 +5653,15 @@ defmodule OptimalEngine.API.Router do
 
       {:error, reason} ->
         send_resp(conn, 500, Jason.encode!(%{error: inspect(reason)}))
+    end
+  end
+
+  # Apply the same evidence, label and ACL checks to every route by id.
+  # Mutations can return previous text or expose it through a new page.
+  defp with_visible_memory(conn, mem, inherited?, fun) do
+    case Versioned.visible(read_access(conn), mem.workspace_id, [mem]) do
+      [] -> memory_not_found(conn)
+      [_] -> fun.(conn, mem, inherited?)
     end
   end
 
@@ -5988,8 +6075,8 @@ defmodule OptimalEngine.API.Router do
   # ── SSE plumbing for /api/surface/stream ────────────────────────────────
 
   defp subscription_to_map(s) do
-    # Strip webhook_secret from the API response — never expose signing keys
-    safe_metadata = Map.drop(s.metadata || %{}, ["webhook_secret"])
+    safe_metadata =
+      Map.drop(s.metadata || %{}, ["webhook_url", "webhook_secret", "webhook_headers"])
 
     %{
       id: s.id,
@@ -6008,17 +6095,8 @@ defmodule OptimalEngine.API.Router do
 
   defp parse_categories(nil), do: nil
 
-  defp parse_categories(list) when is_list(list) do
-    Enum.map(list, fn c ->
-      try do
-        String.to_existing_atom(c)
-      rescue
-        _ -> :unassigned
-      end
-    end)
-  end
-
-  defp parse_categories(_), do: nil
+  defp parse_categories(list) when is_list(list), do: Enum.map(list, &parse_atom(&1, :invalid))
+  defp parse_categories(_), do: [:invalid]
 
   defp stream_init(conn) do
     conn
@@ -6907,16 +6985,7 @@ defmodule OptimalEngine.API.Router do
         end
       end)
 
-    {readable, _withheld} =
-      ReadScope.filter_rows(
-        reader,
-        workspace_id,
-        "wiki_pages",
-        pages,
-        &ReadScope.wiki_row/1,
-        &"wiki:#{&1.slug}:#{&1.audience}"
-      )
-
+    readable = ReadScope.readable_pages(reader, workspace_id, pages)
     allowed = MapSet.new(readable, &{&1.slug, &1.audience})
     Enum.filter(citations, &MapSet.member?(allowed, {&1.wiki_slug, &1.audience}))
   end
@@ -6973,7 +7042,7 @@ defmodule OptimalEngine.API.Router do
         classification: signal_classification(ctx_id),
         intent: signal_intent(ctx_id),
         clusters: signal_clusters(ctx_id),
-        citations: signal_wiki_citations(ctx_id)
+        citations: signal_wiki_citations(ctx_id, workspace_id, tenant_id)
       }
     else
       _ -> nil
@@ -7095,15 +7164,16 @@ defmodule OptimalEngine.API.Router do
     end
   end
 
-  defp signal_wiki_citations(signal_id) do
+  defp signal_wiki_citations(signal_id, workspace_id, tenant_id) do
     case Store.raw_query(
            """
            SELECT wiki_slug, wiki_audience, claim_hash, last_verified
            FROM citations
-           WHERE chunk_id IN (SELECT id FROM chunks WHERE signal_id = ?1)
+           WHERE workspace_id = ?2 AND tenant_id = ?3
+             AND chunk_id IN (SELECT id FROM chunks WHERE signal_id = ?1 AND workspace_id = ?2 AND tenant_id = ?3)
            ORDER BY id
            """,
-           [signal_id]
+           [signal_id, workspace_id, tenant_id]
          ) do
       {:ok, rows} ->
         Enum.map(rows, fn [slug, audience, claim, verified] ->

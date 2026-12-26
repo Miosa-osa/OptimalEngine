@@ -16,6 +16,7 @@ defmodule OptimalEngine.Topology.Node do
 
   alias OptimalEngine.Store
   alias OptimalEngine.Tenancy.Tenant
+  alias OptimalEngine.Topology.NodeType
 
   @type kind ::
           :unit
@@ -94,19 +95,19 @@ defmodule OptimalEngine.Topology.Node do
   """
   @spec upsert(map()) :: {:ok, t()} | {:error, term()}
   def upsert(%{slug: slug, name: name, kind: kind} = attrs)
+      when is_binary(slug) and is_binary(name) and kind in @allowed_kinds,
+      do: Store.transaction(&upsert_in(&1, attrs))
+
+  @doc "Validate the parent and type, then save the node in an existing transaction."
+  @spec upsert_in(term(), map()) :: {:ok, t()} | {:error, term()}
+  def upsert_in(txn, %{slug: slug, name: name, kind: kind} = attrs)
       when is_binary(slug) and is_binary(name) and kind in @allowed_kinds do
     tenant_id = Map.get(attrs, :tenant_id, Tenant.default_id())
     workspace_id = Map.get(attrs, :workspace_id, "default")
-    id = Map.get(attrs, :id) || "#{tenant_id}:#{workspace_id}:#{slug}"
-    parent_id = Map.get(attrs, :parent_id)
-    description = Map.get(attrs, :description)
-    style = Map.get(attrs, :style, :internal)
+    id = attrs[:id] || "#{tenant_id}:#{workspace_id}:#{slug}"
     status = Map.get(attrs, :status, :active)
-    kind_string = Atom.to_string(kind)
-    node_type_id = Map.get(attrs, :node_type_id, "#{workspace_id}:#{kind_string}")
-    path = Map.get(attrs, :path, "nodes/#{slug}")
-    metadata = Map.get(attrs, :metadata, %{})
-    lifecycle_state = Map.get(attrs, :lifecycle_state, Atom.to_string(status))
+    style = Map.get(attrs, :style, :internal)
+    parent_id = Map.get(attrs, :parent_id)
 
     cond do
       style not in @allowed_styles ->
@@ -116,52 +117,44 @@ defmodule OptimalEngine.Topology.Node do
         {:error, {:invalid_status, status}}
 
       true ->
-        with :ok <- validate_parent_scope(parent_id, tenant_id, workspace_id) do
-          upsert_scoped_node(%{
+        with :ok <- validate_parent(txn, id, parent_id, tenant_id, workspace_id),
+             {:ok, type_id} <-
+               NodeType.resolve(
+                 txn,
+                 tenant_id,
+                 workspace_id,
+                 Atom.to_string(kind),
+                 attrs[:node_type_id]
+               ) do
+          upsert_scoped_node(txn, %__MODULE__{
             id: id,
             tenant_id: tenant_id,
             workspace_id: workspace_id,
-            slug: slug,
             name: name,
-            kind_string: kind_string,
+            slug: slug,
             kind: kind,
-            node_type_id: node_type_id,
+            node_type_id: type_id,
             parent_id: parent_id,
-            description: description,
+            description: attrs[:description],
             style: style,
             status: status,
-            path: path,
-            metadata: metadata,
-            lifecycle_state: lifecycle_state
+            path: Map.get(attrs, :path, "nodes/#{slug}"),
+            metadata: Map.get(attrs, :metadata, %{}),
+            lifecycle_state: Map.get(attrs, :lifecycle_state, Atom.to_string(status))
           })
         end
     end
   end
 
-  defp upsert_scoped_node(%{
-         id: id,
-         tenant_id: tenant_id,
-         workspace_id: workspace_id,
-         slug: slug,
-         name: name,
-         kind_string: kind_string,
-         kind: kind,
-         node_type_id: node_type_id,
-         parent_id: parent_id,
-         description: description,
-         style: style,
-         status: status,
-         path: path,
-         metadata: metadata,
-         lifecycle_state: lifecycle_state
-       }) do
+  def upsert_in(_, _), do: {:error, :invalid_node}
+
+  defp upsert_scoped_node(txn, node) do
     sql = """
     INSERT INTO nodes (id, tenant_id, workspace_id, slug, name, kind, node_type_id,
                        parent_id, description, style, status, path, metadata,
                        lifecycle_state)
     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
     ON CONFLICT(id) DO UPDATE SET
-      workspace_id     = excluded.workspace_id,
       name             = excluded.name,
       kind             = excluded.kind,
       node_type_id     = excluded.node_type_id,
@@ -173,47 +166,31 @@ defmodule OptimalEngine.Topology.Node do
       metadata         = excluded.metadata,
       lifecycle_state  = excluded.lifecycle_state,
       updated_at       = datetime('now')
+    WHERE nodes.tenant_id = excluded.tenant_id AND nodes.workspace_id = excluded.workspace_id
+      AND nodes.slug = excluded.slug
     """
 
     params = [
-      id,
-      tenant_id,
-      workspace_id,
-      slug,
-      name,
-      kind_string,
-      node_type_id,
-      parent_id,
-      description,
-      Atom.to_string(style),
-      Atom.to_string(status),
-      path,
-      Jason.encode!(metadata),
-      lifecycle_state
+      node.id,
+      node.tenant_id,
+      node.workspace_id,
+      node.slug,
+      node.name,
+      Atom.to_string(node.kind),
+      node.node_type_id,
+      node.parent_id,
+      node.description,
+      Atom.to_string(node.style),
+      Atom.to_string(node.status),
+      node.path,
+      Jason.encode!(node.metadata),
+      node.lifecycle_state
     ]
 
-    case Store.raw_query(sql, params) do
-      {:ok, _} ->
-        {:ok,
-         %__MODULE__{
-           id: id,
-           tenant_id: tenant_id,
-           workspace_id: workspace_id,
-           slug: slug,
-           name: name,
-           kind: kind,
-           node_type_id: node_type_id,
-           parent_id: parent_id,
-           description: description,
-           style: style,
-           status: status,
-           path: path,
-           metadata: metadata,
-           lifecycle_state: lifecycle_state
-         }}
-
-      other ->
-        other
+    case Store.txn_execute(txn, sql, params) do
+      {:ok, 1} -> {:ok, node}
+      {:ok, 0} -> {:error, :node_identity_conflict}
+      error -> error
     end
   end
 
@@ -316,7 +293,7 @@ defmodule OptimalEngine.Topology.Node do
   end
 
   @doc "Walks up the parent chain. Returns ancestors ordered root→self."
-  @spec ancestors(String.t(), keyword()) :: {:ok, [t()]}
+  @spec ancestors(String.t(), keyword()) :: {:ok, [t()]} | {:error, term()}
   def ancestors(node_id, opts \\ []) when is_binary(node_id) do
     tenant_id = Keyword.get(opts, :tenant_id, Tenant.default_id())
     workspace_id = Keyword.get(opts, :workspace_id)
@@ -352,9 +329,14 @@ defmodule OptimalEngine.Topology.Node do
   defp do_ancestors(nil, _tenant_id, _workspace_id, acc), do: {:ok, acc}
 
   defp do_ancestors(id, tenant_id, workspace_id, acc) do
-    case get(id, tenant_id: tenant_id, workspace_id: workspace_id) do
-      {:ok, node} -> do_ancestors(node.parent_id, tenant_id, workspace_id, [node | acc])
-      {:error, :not_found} -> {:ok, acc}
+    if Enum.any?(acc, &(&1.id == id)) do
+      {:error, :parent_cycle}
+    else
+      case get(id, tenant_id: tenant_id, workspace_id: workspace_id) do
+        {:ok, node} -> do_ancestors(node.parent_id, tenant_id, node.workspace_id, [node | acc])
+        {:error, :not_found} -> {:ok, acc}
+        error -> error
+      end
     end
   end
 
@@ -370,13 +352,33 @@ defmodule OptimalEngine.Topology.Node do
 
   # ─── private ─────────────────────────────────────────────────────────────
 
-  defp validate_parent_scope(nil, _tenant_id, _workspace_id), do: :ok
+  defp validate_parent(_, _, nil, _, _), do: :ok
+  defp validate_parent(_, id, id, _, _), do: {:error, :parent_cycle}
 
-  defp validate_parent_scope(parent_id, tenant_id, workspace_id) do
-    case get(parent_id, tenant_id: tenant_id, workspace_id: workspace_id) do
-      {:ok, _parent} -> :ok
-      {:error, :not_found} -> {:error, {:parent_not_found_in_workspace, parent_id, workspace_id}}
-      other -> other
+  defp validate_parent(txn, id, parent_id, tenant_id, workspace_id) do
+    # UNION also terminates on a pre-existing loop, unlike UNION ALL.
+    sql = """
+    WITH RECURSIVE lineage(id, parent_id) AS (
+      SELECT id, parent_id FROM nodes WHERE tenant_id=?1 AND workspace_id=?2 AND id=?3
+      UNION
+      SELECT n.id, n.parent_id FROM nodes n JOIN lineage a ON a.parent_id=n.id
+      WHERE n.tenant_id=?1 AND n.workspace_id=?2
+    )
+    SELECT id, parent_id FROM lineage
+    """
+
+    case Store.txn_query(txn, sql, [tenant_id, workspace_id, parent_id]) do
+      {:ok, []} ->
+        {:error, {:parent_not_found_in_workspace, parent_id, workspace_id}}
+
+      {:ok, rows} ->
+        if Enum.any?(rows, fn [ancestor, _] -> ancestor == id end) or
+             not Enum.any?(rows, fn [_, parent] -> is_nil(parent) end),
+           do: {:error, :parent_cycle},
+           else: :ok
+
+      other ->
+        other
     end
   end
 

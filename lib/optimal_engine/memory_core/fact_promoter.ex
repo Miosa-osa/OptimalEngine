@@ -164,7 +164,7 @@ defmodule OptimalEngine.MemoryCore.FactPromoter do
       EngineStore.transaction(fn txn ->
         with :ok <-
                Store.update_claim_review(claim.workspace_id, claim.id, "rejected", "rejected", txn),
-             :ok <- txn_insert_derivation_entry(txn, ledger) do
+             :ok <- Store.insert_derivation_entry(ledger, txn) do
           {:ok, Claim.new(%{claim | lifecycle_state: "rejected", review_status: "rejected"})}
         end
       end)
@@ -237,9 +237,9 @@ defmodule OptimalEngine.MemoryCore.FactPromoter do
 
         with :ok <-
                Store.update_claim_review(claim.workspace_id, claim.id, "promoted", "approved", txn),
-             :ok <- txn_insert_fact(txn, fact),
-             :ok <- txn_insert_relationship_edge(txn, edge),
-             :ok <- txn_insert_derivation_entry(txn, ledger),
+             :ok <- Store.insert_fact(fact, txn),
+             :ok <- Store.insert_relationship_edge(edge, txn),
+             :ok <- Store.insert_derivation_entry(ledger, txn),
              :ok <- txn_supersede_facts(txn, fact, superseded_facts, review, opts, now) do
           {:ok, fact}
         end
@@ -382,7 +382,7 @@ defmodule OptimalEngine.MemoryCore.FactPromoter do
       )
 
     with :ok <- txn_close_superseded_fact(txn, new_fact.workspace_id, old_fact, metadata, now),
-         :ok <- txn_insert_relationship_edge(txn, edge),
+         :ok <- Store.insert_relationship_edge(edge, txn),
          {:ok, superseded_memory_ids} <-
            txn_supersede_memory_objects(txn, new_fact, old_fact.id, now) do
       ledger =
@@ -406,7 +406,7 @@ defmodule OptimalEngine.MemoryCore.FactPromoter do
           }
         )
 
-      txn_insert_derivation_entry(txn, ledger)
+      Store.insert_derivation_entry(ledger, txn)
     end
   end
 
@@ -480,170 +480,6 @@ defmodule OptimalEngine.MemoryCore.FactPromoter do
       %{"id" => id} -> id == fact_id
       _ -> false
     end)
-  end
-
-  # -- transactional inserts (mirror MemoryCore.Store SQL, but run through
-  # -- the opaque handle so the whole promote sequence is one transaction)
-
-  defp txn_insert_fact(txn, %Fact{} = fact) do
-    sql = """
-    INSERT OR IGNORE INTO facts (
-      id, tenant_id, workspace_id, fact_text, fact_type, subject_anchor,
-      action_class, object_anchor, scope, accepted_claim_ids,
-      supporting_evidence_links, contradicting_evidence_links, verifier_id,
-      verification_status, aggregate_confidence, aggregate_precision,
-      raw_component_scores, access_policy_id, security_labels, partition_ids,
-      lifecycle_state, contradiction_status, event_time, valid_time_start,
-      valid_time_end, transaction_time_start, transaction_time_end,
-      verification_time, stale_after, metadata
-    ) VALUES (
-      ?1, ?2, ?3, ?4, ?5, ?6,
-      ?7, ?8, ?9, ?10,
-      ?11, ?12, ?13,
-      ?14, ?15, ?16,
-      ?17, ?18, ?19, ?20,
-      ?21, ?22, ?23, ?24,
-      ?25, ?26, ?27,
-      ?28, ?29, ?30
-    )
-    """
-
-    txn_exec(txn, sql, [
-      fact.id,
-      fact.tenant_id,
-      fact.workspace_id,
-      fact.fact_text,
-      fact.fact_type || "assertion",
-      fact.subject_anchor,
-      fact.action_class,
-      fact.object_anchor,
-      JSON.map(fact.scope),
-      JSON.list(fact.accepted_claim_ids),
-      JSON.list(fact.supporting_evidence_links),
-      JSON.list(fact.contradicting_evidence_links),
-      fact.verifier_id,
-      fact.verification_status || "unverified",
-      fact.aggregate_confidence || 0.5,
-      fact.aggregate_precision || 0.5,
-      JSON.map(fact.raw_component_scores),
-      fact.access_policy_id,
-      JSON.list(fact.security_labels),
-      JSON.list(fact.partition_ids),
-      fact.lifecycle_state || "candidate",
-      fact.contradiction_status || "none",
-      fact.event_time,
-      fact.valid_time_start,
-      fact.valid_time_end,
-      fact.transaction_time_start || timestamp(),
-      fact.transaction_time_end,
-      fact.verification_time,
-      fact.stale_after,
-      JSON.map(fact.metadata)
-    ])
-  end
-
-  defp txn_insert_relationship_edge(txn, %RelationshipEdge{} = edge) do
-    sql = """
-    INSERT OR IGNORE INTO relationship_edges (
-      id, tenant_id, workspace_id, from_object_type, from_object_id,
-      to_object_type, to_object_id, relationship_type, confidence,
-      precision_score, evidence_links, access_policy_id, security_labels,
-      partition_ids, lifecycle_state, valid_time_start, valid_time_end,
-      transaction_time_start, transaction_time_end, metadata
-    ) VALUES (
-      ?1, ?2, ?3, ?4, ?5,
-      ?6, ?7, ?8, ?9,
-      ?10, ?11, ?12, ?13,
-      ?14, ?15, ?16, ?17,
-      ?18, ?19, ?20
-    )
-    """
-
-    txn_exec(txn, sql, [
-      edge.id,
-      edge.tenant_id,
-      edge.workspace_id,
-      edge.from_object_type,
-      edge.from_object_id,
-      edge.to_object_type,
-      edge.to_object_id,
-      edge.relationship_type,
-      edge.confidence || 0.5,
-      edge.precision_score || 0.5,
-      JSON.list(edge.evidence_links),
-      edge.access_policy_id,
-      JSON.list(edge.security_labels),
-      JSON.list(edge.partition_ids),
-      edge.lifecycle_state || "current",
-      edge.valid_time_start,
-      edge.valid_time_end,
-      edge.transaction_time_start || timestamp(),
-      edge.transaction_time_end,
-      JSON.map(edge.metadata)
-    ])
-  end
-
-  defp txn_insert_derivation_entry(txn, %DerivationLedgerEntry{} = entry) do
-    sql = """
-    INSERT INTO derivation_ledger (
-      id, tenant_id, workspace_id, activity_type, derivation_stage,
-      input_object_links, output_object_links, source_package_links, evidence_links,
-      actor_id, evaluator_id, parser_id, model_id, model_version, prompt_template_id,
-      tool_call_links, confidence_delta, precision_delta, scoring_policy_version,
-      access_policy_id, security_labels, partition_ids, lifecycle_state, replay_status,
-      activity_time, transaction_time_start, transaction_time_end, audit_event_links,
-      policy_version, metadata, created_at
-    ) VALUES (
-      ?1, ?2, ?3, ?4, ?5,
-      ?6, ?7, ?8, ?9,
-      ?10, ?11, ?12, ?13, ?14, ?15,
-      ?16, ?17, ?18, ?19,
-      ?20, ?21, ?22, ?23, ?24,
-      ?25, ?26, ?27, ?28,
-      ?29, ?30, ?31
-    )
-    """
-
-    txn_exec(txn, sql, [
-      entry.id,
-      entry.tenant_id,
-      entry.workspace_id,
-      entry.activity_type,
-      entry.derivation_stage,
-      JSON.list(entry.input_object_links),
-      JSON.list(entry.output_object_links),
-      JSON.list(entry.source_package_links),
-      JSON.list(entry.evidence_links),
-      entry.actor_id,
-      entry.evaluator_id,
-      entry.parser_id,
-      entry.model_id,
-      entry.model_version,
-      entry.prompt_template_id,
-      JSON.list(entry.tool_call_links),
-      entry.confidence_delta,
-      entry.precision_delta,
-      entry.scoring_policy_version,
-      entry.access_policy_id,
-      JSON.list(entry.security_labels),
-      JSON.list(entry.partition_ids),
-      entry.lifecycle_state,
-      entry.replay_status,
-      entry.activity_time,
-      entry.transaction_time_start,
-      entry.transaction_time_end,
-      JSON.list(entry.audit_event_links),
-      entry.policy_version,
-      JSON.map(entry.metadata),
-      entry.created_at
-    ])
-  end
-
-  defp txn_exec(txn, sql, params) do
-    case EngineStore.txn_execute(txn, sql, params) do
-      {:ok, _changes} -> :ok
-      {:error, _} = error -> error
-    end
   end
 
   # -- claim loading: lifecycle state is always evaluated from the DB row

@@ -75,8 +75,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
-      "effective": "2026-09-08",
+      "version": 3,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -86,9 +86,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 3,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "mission",
@@ -108,8 +109,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 3,
-      "effective": "2026-09-08",
+      "version": 5,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -130,8 +131,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
-      "effective": "2026-09-08",
+      "version": 3,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -152,9 +153,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 4,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "resources",
@@ -163,8 +165,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
+      "version": 2,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -199,9 +201,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 3,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-roadmap",
@@ -234,9 +237,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 2,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-architecture-current-workspace-usage-map",
@@ -278,9 +282,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 3,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-architecture-layer-ownership-and-data-flow",
@@ -289,9 +294,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 2,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-architecture-memory-core-codebase-fit",
@@ -311,9 +317,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 2,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-architecture-optimized-build-phases",
@@ -322,9 +329,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 2,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-architecture-reality-audit",
@@ -344,8 +352,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
-      "effective": "2026-11-01",
+      "version": 3,
+      "effective": "2026-12-26",
       "owns": [
         "storage-projection"
       ]
@@ -379,9 +387,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 2,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-concepts-failure-modes",
@@ -423,8 +432,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
-      "effective": "2026-09-08",
+      "version": 3,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -434,8 +443,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 3,
-      "effective": "2026-09-08",
+      "version": 4,
+      "effective": "2026-12-26",
       "owns": [
         "document-authority"
       ]
@@ -480,8 +489,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-10-18",
+      "version": 2,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -491,8 +500,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
+      "version": 2,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -502,8 +511,19 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
+      "version": 3,
+      "effective": "2026-12-26",
+      "owns": []
+    },
+    {
+      "id": "docs-guides-governed-library",
+      "path": "docs/guides/governed-library.md",
+      "kind": "contract",
+      "status": "active",
+      "owner": "platform",
+      "scope": "optimal-engine",
       "version": 2,
-      "effective": "2026-09-08",
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -513,9 +533,21 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
-      "effective": "2026-09-08",
+      "version": 4,
+      "effective": "2026-12-26",
       "owns": []
+    },
+    {
+      "id": "docs-guides-library-walkthrough",
+      "path": "docs/guides/library-walkthrough.md",
+      "kind": "reference",
+      "status": "active",
+      "owner": "platform",
+      "scope": "optimal-engine",
+      "version": 1,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-guides-miosa-managed-engine",
@@ -590,9 +622,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 2,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-guides-operating-layer",
@@ -649,9 +682,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-10-18",
-      "owns": []
+      "version": 3,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-guides-reconstructive-memory-and-optimality",
@@ -682,9 +716,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 2,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-guides-sizing-and-presets",
@@ -726,8 +761,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-10-18",
+      "version": 2,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -770,9 +805,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 3,
-      "effective": "2026-10-18",
-      "owns": []
+      "version": 6,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-guides-workspace-filesystem",
@@ -836,9 +872,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 2,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "docs-reference-hooks",
@@ -913,9 +950,10 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
-      "owns": []
+      "version": 2,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
     },
     {
       "id": "skills-optimal-engine-readme",
@@ -981,6 +1019,39 @@
       "scope": "optimal-engine",
       "version": 1,
       "effective": "2026-10-19",
+      "owns": []
+    },
+    {
+      "id": "docs-app-overview",
+      "path": "apps/docs/README.md",
+      "kind": "reference",
+      "status": "active",
+      "owner": "platform",
+      "scope": "optimal-engine",
+      "version": 1,
+      "effective": "2026-12-26",
+      "owns": []
+    },
+    {
+      "id": "benchmarks-overview",
+      "path": "benchmarks/README.md",
+      "kind": "reference",
+      "status": "active",
+      "owner": "platform",
+      "scope": "optimal-engine",
+      "version": 1,
+      "effective": "2026-12-26",
+      "owns": []
+    },
+    {
+      "id": "benchmarks-results",
+      "path": "benchmarks/RESULTS.md",
+      "kind": "reference",
+      "status": "active",
+      "owner": "platform",
+      "scope": "optimal-engine",
+      "version": 1,
+      "effective": "2026-12-26",
       "owns": []
     }
   ],

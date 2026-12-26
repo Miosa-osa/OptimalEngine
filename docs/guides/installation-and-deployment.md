@@ -48,19 +48,11 @@ Providers are things a deployment grows onto, not the default shape:
 Every mode starts from mode 1.
 You add a provider only when a limit shows you need it, and `GET /api/storage` tells you when (see [Sizes and presets](sizing-and-presets.md)).
 
-The data model is the same in every mode:
-
-```text
-Tenant / Organization
-  -> Workspace
-    -> Node graph
-      -> Source Packages, Signals, Claims, Facts, Memories, Context Packages,
-         Active Memory Pools, Workflows, Skills, packages, and exports
-```
-
-Projects are Nodes inside a Workspace.
-A Workspace is the bounded operating area.
-A package is a receiver/channel bundle; it is not a note.
+Every mode uses the same [scope and storage model](../reference/data-model.md).
+The authenticated tenant contains organizations.
+Each organization groups workspaces, and each workspace has its own nodes.
+A library project binds to a matching node and keeps private and team records separate.
+Changing the storage provider leaves those boundaries in place.
 
 ## Mode 1: Self-Hosted, Embedded
 
@@ -82,7 +74,7 @@ No external service is needed.
 | `OPTIMAL_KNOWLEDGE_BACKEND` | `ets`; `scripts/run-engine.sh` defaults it to `rocksdb` | Triple-store mirror backend |
 | `OPTIMAL_KNOWLEDGE_ROCKSDB_PATH` | `.optimal/knowledge-rocksdb` | Where RocksDB keeps the mirror; put it on the data volume |
 | `OPTIMAL_SIZE_PROFILE` | `business` | Tuning for the machine ([Sizes and presets](sizing-and-presets.md)) |
-| `OPTIMAL_RELEASE_CHANNEL` | unset (`dev` in the image) | Reported by `GET /api/version` |
+| `OPTIMAL_RELEASE_CHANNEL` | Build channel, or `dev` for an unconfigured build | An explicit value at boot overrides the [build channel](versioning-and-releases.md#release-channels). |
 
 The full table, with every other variable, is in [OPTIONS.md](../../OPTIONS.md#storage-and-providers).
 
@@ -370,17 +362,21 @@ Run:
 ```bash
 git clone https://github.com/Miosa-osa/OptimalEngine.git
 cd OptimalEngine
-brew install snappy
-make install
+export OPTIMAL_ENGINE_ROOT="$PWD/.optimal/workspaces"
+mkdir -p "$OPTIMAL_ENGINE_ROOT"
 make bootstrap
 make dev
 ```
 
 `make dev` runs `scripts/run-engine.sh`.
-The launcher starts the HTTP API, uses the repo checkout as the runtime root, and creates `.optimal/connector_key` when `CONNECTOR_KEY` is not already set.
+The launcher starts the HTTP API and creates `.optimal/connector_key` if `CONNECTOR_KEY` is unset.
+The example sets the workspace root for both bootstrap and the launcher.
+Without that override, `scripts/run-engine.sh` uses the `workspaces` directory beside the checkout.
+The database and cache default to `.optimal/` inside the checkout.
 The generated key and `.optimal/` runtime files are local machine state, not repository content.
 
-Verify:
+Check from a second terminal in trusted local mode.
+A new store may report `no_verified_backup` until an authorized operator [creates and verifies a backup](quickstart.md#verify-a-backup).
 
 ```bash
 curl http://localhost:4200/api/health

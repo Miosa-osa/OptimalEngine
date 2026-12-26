@@ -186,6 +186,14 @@ defmodule OptimalEngine.Store.Postgres.SchemaSyncTest do
     assert message =~ "versions at or below the baseline are not recorded: [1]"
   end
 
+  test "drift diagnostics print an ASCII-range migration as a version number", %{schema: schema} do
+    pool = start_pool(schema)
+    {:ok, _} = Schema.sync(pool, schema: schema)
+    rows!(pool, "DELETE FROM schema_migrations WHERE version = 96")
+    assert {:error, {:schema_drift, [message]}} = Schema.sync(pool, schema: schema)
+    assert message =~ "versions at or below the baseline are not recorded: [96]"
+  end
+
   test "a pool started for another schema cannot apply the plan", %{schema: schema} do
     pool = start_pool(schema)
     other = PostgresStore.unique_schema()

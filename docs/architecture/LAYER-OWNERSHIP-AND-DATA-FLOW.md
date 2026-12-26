@@ -1,30 +1,21 @@
 # Layer Ownership and Data Flow
 
-Optimal Engine layers are responsibility boundaries. They are not necessarily
-separate databases, services, or folders.
+A single supplier note can appear in search results, a review queue and an agent briefing.
+Source intake preserves the text, Memory Core tracks what the team accepted, and retrieval assembles the briefing.
+They can share a database while keeping separate responsibilities.
 
-For the concrete markdown-operable workspace example, see
-[`CURRENT-WORKSPACE-USAGE-MAP.md`](CURRENT-WORKSPACE-USAGE-MAP.md).
+Use the [current implementation map](ARCHITECTURE-COVERAGE-MATRIX.md) to check which parts you can run.
+The tables below describe the design, including proposed work.
 
-For the pressure-test of failure modes and guardrails, see
-[`DEVILS-ADVOCATE-REVIEW.md`](DEVILS-ADVOCATE-REVIEW.md).
+| Question | Start here |
+| --- | --- |
+| How does a workspace look on disk? | [Workspace example](CURRENT-WORKSPACE-USAGE-MAP.md) |
+| Which failure modes shaped the design? | [Earlier failure analysis](DEVILS-ADVOCATE-REVIEW.md) |
+| Why build the layers in this order? | [Original dependency plan](OPTIMIZED-BUILD-PHASES.md) |
+| How do we represent text, audio and other input? | [Source structure](DATA-ANATOMY-AND-MULTIMODALITY.md) |
+| What preserves an earlier decision? | [Project library records](../reference/data-model.md#project-library-tables) |
 
-For the dependency-driven build sequence, see
-[`OPTIMIZED-BUILD-PHASES.md`](OPTIMIZED-BUILD-PHASES.md).
-
-For the comparison against nearby public systems, see
-[`REFERENCE-SYSTEM-COMPARISON.md`](REFERENCE-SYSTEM-COMPARISON.md).
-
-For the build plan that absorbs reference-system patterns into Optimal Engine,
-see [`REFERENCE-ADOPTION-BUILD-PLAN.md`](REFERENCE-ADOPTION-BUILD-PLAN.md).
-
-For the source/data object anatomy and multimodal contract, see
-[`DATA-ANATOMY-AND-MULTIMODALITY.md`](DATA-ANATOMY-AND-MULTIMODALITY.md).
-
-For the coverage check against studied reference systems and source-paper
-concepts, see [`ARCHITECTURE-COVERAGE-MATRIX.md`](ARCHITECTURE-COVERAGE-MATRIX.md).
-
-The clean model is:
+## Five terms for reading the map
 
 ```text
 Layer = owns a lifecycle
@@ -143,7 +134,7 @@ These rules decide whether a flow is architecturally valid.
 | Skill Runtime | Governed procedural reuse. | Generalized Workflows, Procedural Memory Objects, policies, tools. | Skill Packages, execution records, validation outcomes. | `procedural_memory_objects`, `skill_packages`, execution records. | generated prompts, runtime plans. |
 | Model Governance | Approved model invocation. | Model-call operation request, input object links, policy. | Model output object, extraction, summary, embedding, rerank, validation. | `model_call_operations`, model call runs. | embeddings, summaries, scores. |
 | Tool Governance | Approved tool/API/MCP invocation. | Tool request, actor, pool, schema, partition scope. | Tool result, observation, pending Claim, audit event. | `mcp_tool_definitions`, tool call runs. | normalized tool output. |
-| Workspace Export / Wiki Surface | Human-readable filesystem, HTML, and wiki projection. | Topology, Signals, Memory Objects, Facts, workflows, context packages, human edits, imports. | Markdown/files/folders, HTML pages, page tree, backlinks, link status, revisions, import records. | export records, projection revisions, link health records, import records, sync metadata. | node folders, `context.md`, generated docs, dashboards, app/API views. |
+| Workspace Export / Wiki Surface | Human-readable filesystem, HTML, and wiki projection. | Topology, Signals, Memory Objects, Facts, workflows, context packages, human edits, imports. | Markdown/files/folders, HTML pages, page tree, backlinks, link status, revisions, import records. | export records, projection revisions, link health records, import records, sync metadata. | node folders, context files, generated docs, dashboards, app/API views. |
 | Audit / Governance | Proof of what happened and who could access it. | Every governed read/write/promotion/execution. | Audit events, policy decisions, invalidation notices. | audit/event tables, policy tables. | reports, public/private audit output. |
 
 ## Storage Rule
@@ -188,7 +179,7 @@ not interchangeable.
 
 | Storage class | Examples | Owner | Meaning | Rebuildable? |
 | --- | --- | --- | --- | --- |
-| Topology truth | `workspaces`, `workspace_members`, `nodes`, `node_members`, current `nodes.kind`, target `node_types`, target `node_relationships` | Workspace / Topology | Defines the user's world and operating boundaries. | No; corrections need audit/version records. |
+| Topology truth | `workspaces`, `workspace_members`, `nodes`, `node_members`, `nodes.kind`, `node_types`, `node_relationships` | Workspace / Topology | Defines the user's world and operating boundaries. | No; corrections need audit/version records. |
 | Evidence truth | `source_packages`, content hashes, source URI, raw text, trust/retention/security metadata | Memory Core / Source Intake | Preserved source material before interpretation. | No, unless the external source still exists. |
 | Interpretation truth | `claims`, `facts`, `memory_objects`, `memory_detail_objects`, `relationship_edges` | Memory Core | What was asserted, what was accepted, what it means, and how objects relate. | Partly; candidates can be regenerated, accepted history remains. |
 | Lineage/audit truth | `derivation_ledger`, audit events, policy versions, access decisions, validation records | Memory Core / Audit / Governance | Proof of how an object was created and why it was allowed. | No. |
@@ -232,15 +223,17 @@ That means projects, people, entities, products, operations, rhythm areas,
 finance areas, research areas, clients, and inboxes usually start as Nodes.
 
 ```text
-project        -> Node(node_type = project)
-person         -> Node(node_type = person)
-company/entity -> Node(node_type = entity)
-product        -> Node(node_type = product)
-operation      -> Node(node_type = operational)
-rhythm         -> Node(node_type = rhythm)
-finance area   -> Node(node_type = finance)
-research area  -> Node(node_type = learning/context)
+project        -> kind = project
+person         -> kind = person
+company/entity -> kind = entity
+product        -> kind = product
+operation      -> kind = operation
+weekly review  -> kind = operation
+finance area   -> kind = domain
+research area  -> kind = learning or context
 ```
+
+For the exact API values, see [node kinds](WORKSPACE.md#core-objects).
 
 Add a profile table only when the type needs stable, queryable, governed fields:
 
@@ -563,4 +556,4 @@ Skill Packages use it to decide applicability.
 
 So topology is not decoration. It is governed operational data.
 
-For the canonical Node object model, see `NODE-ONTOLOGY.md`.
+See the [node model](NODE-ONTOLOGY.md) for the distinction between a node and its files.

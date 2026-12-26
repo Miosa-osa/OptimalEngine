@@ -18,7 +18,7 @@ defmodule Mix.Tasks.Optimal.Api.Reference do
   @impl Mix.Task
   def run(args) do
     {opts, _argv, _invalid} = OptionParser.parse(args, strict: [check: :boolean])
-    root = root()
+    root = Reference.project_root() || File.cwd!()
 
     if Keyword.get(opts, :check, false) do
       check(root)
@@ -57,14 +57,6 @@ defmodule Mix.Tasks.Optimal.Api.Reference do
 
         Mix.shell().error("run mix optimal.api.reference and commit docs/reference/api.md")
         exit({:shutdown, 1})
-    end
-  end
-
-  defp root do
-    if Code.ensure_loaded?(Mix.Project) and Mix.Project.get() do
-      Mix.Project.project_file() |> Path.dirname()
-    else
-      File.cwd!()
     end
   end
 end

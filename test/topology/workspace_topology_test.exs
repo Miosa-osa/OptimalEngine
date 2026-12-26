@@ -2,6 +2,7 @@ defmodule OptimalEngine.WorkspaceTopologyTest do
   use ExUnit.Case, async: false
 
   alias OptimalEngine.Identity.Principal
+  alias OptimalEngine.Topology.{Node, NodeType}
   alias OptimalEngine.WorkspaceTopology
 
   setup do
@@ -43,6 +44,7 @@ defmodule OptimalEngine.WorkspaceTopologyTest do
     assert "person" in slugs
     assert "operation" in slugs
     assert "context" in slugs
+    assert "domain" in slugs
     assert "division" in slugs
     assert "role" in slugs
     assert "process" in slugs
@@ -51,6 +53,44 @@ defmodule OptimalEngine.WorkspaceTopologyTest do
 
     assert {:ok, type} = WorkspaceTopology.get_node_type("project", workspace_id: workspace.id)
     assert type.workspace_id == workspace.id
+  end
+
+  test "every node kind resolves to an active type owned by its workspace" do
+    {:ok, ws} =
+      WorkspaceTopology.create_workspace(%{
+        slug: "kinds-#{System.unique_integer([:positive])}",
+        name: "Kinds"
+      })
+
+    for kind <- Node.kinds() do
+      slug = Atom.to_string(kind)
+      assert {:ok, node} = Node.upsert(%{workspace_id: ws.id, kind: kind, name: slug, slug: slug})
+      assert {:ok, type} = NodeType.get(node.node_type_id, workspace_id: ws.id)
+      assert type.lifecycle_state == "active"
+      assert type.slug == if(kind == :unit, do: "department", else: slug)
+      assert node.kind == kind
+    end
+  end
+
+  test "a custom type ID survives standard setup and cannot be borrowed by a sibling workspace" do
+    suffix = System.unique_integer([:positive])
+    ws = "custom-#{suffix}"
+    id = "my-project-type-#{suffix}"
+    attrs = %{workspace_id: ws, slug: "project", id: id, name: "Client work"}
+    {:ok, type} = NodeType.upsert(attrs)
+    assert :ok = WorkspaceTopology.ensure_standard_node_types(%{id: ws, tenant_id: "default"})
+    assert {:ok, ^type} = NodeType.get(id, workspace_id: ws)
+
+    node = %{workspace_id: ws, kind: :project, name: "Work", slug: "work"}
+    assert {:ok, %{node_type_id: ^id}} = Node.upsert(node)
+
+    assert {:error, _} =
+             Node.upsert(Map.merge(node, %{workspace_id: "#{ws}-sibling", node_type_id: id}))
+
+    {:ok, _} = NodeType.upsert(Map.put(attrs, :lifecycle_state, "archived"))
+    assert :ok = WorkspaceTopology.ensure_standard_node_types(%{id: ws, tenant_id: "default"})
+    assert {:error, _} = Node.upsert(node)
+    assert {:ok, %{lifecycle_state: "archived"}} = NodeType.get(id, workspace_id: ws)
   end
 
   test "different workspaces can contain same project slug independently" do

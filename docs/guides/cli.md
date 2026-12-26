@@ -16,13 +16,16 @@ Two other command surfaces exist and are not this client:
 | `bin/optimal` | Source-checkout wrapper; may fall back to local `mix optimal.*` tasks. |
 | `mix optimal.*` | Native development and operator tasks with direct store access. |
 
+[Quickstart](quickstart.md) · [Project libraries](#project-libraries) · [MCP server](#mcp-server) · [Generated API reference](../reference/api.md)
+
 ## Install
 
-From a release archive:
+Use the version and platform of the archive you actually downloaded.
+For example, with a Linux amd64 archive built from this checkout, run the following commands.
 
 ```bash
-tar -xzf optimal-0.5.0-linux-amd64.tar.gz
-optimal-0.5.0-linux-amd64/install.sh            # /usr/local/bin if writable, else ~/.local/bin
+tar -xzf optimal-0.6.0-linux-amd64.tar.gz
+optimal-0.6.0-linux-amd64/install.sh            # /usr/local/bin if writable, else ~/.local/bin
 optimal --version
 ```
 
@@ -93,6 +96,7 @@ The client never sends `actor_id`, `verifier_id` or `created_by`; the Engine tak
 | 401 | 77 | `authentication required` (no key) or `authentication failed` with the key's source, plus the Engine's code |
 | 403 | 77 | `permission denied (HTTP 403: <code>)`, for example `permission_scope_denied` or `workspace_scope_denied` |
 | 400 `workspace_required` | 64 | The key is limited to named workspaces; pass `--workspace` or set `OPTIMAL_WORKSPACE` |
+| 404 `workspace_not_registered` | 1 | Run `optimal workspaces` and use the full workspace ID returned by the Engine. |
 | 426 | 78 | The Engine refuses this client's major release; the line says which client to install |
 | 200 without the field the command reads | 65 | For example a `log` answer with no `text` |
 | No response | 69 | `cannot reach the Engine at <url>` |
@@ -236,6 +240,44 @@ The ACL rows, memories and open loops that carry a context id follow the context
 `events.target_uri`, the closing source of an open loop and `{{cite: uri}}` in wiki pages carry no context id: after the repair they resolve to the context that keeps the address, and the plan counts them.
 The old address is not redirected: it keeps resolving, to the context that keeps it.
 
+## Project libraries
+
+Use `optimal version --field engine.capabilities` to check for `governed_library_v1`.
+Run `optimal whoami` and confirm the workspace before choosing a project.
+In a checkout, substitute `apps/cli/optimal` for `optimal`.
+
+```bash
+optimal library projects --workspace default:field
+optimal library status --workspace default:field --project dispatch
+optimal library search "last delivery" --workspace default:field --project dispatch --mode lexical
+```
+
+These commands use the [playbook example](library-walkthrough.md).
+The default visibility is `private`.
+Add `--visibility team` for a shared library and keep the same visibility when opening a citation.
+Project discovery lists authorized slugs even before a library is bound.
+
+| Task | CLI after `optimal library` | [MCP tool](../../apps/mcp/src/tools/library.ts) |
+| --- | --- | --- |
+| Discover readable projects | `projects` | `library_projects` |
+| List documents | `list` | `library_list` |
+| Find cited sections | `search "last delivery"` | `library_search` |
+| Reopen the quoted text | `open REVISION_ID --section 1` | `library_open` |
+| Inspect earlier decisions | `history DOCUMENT_ID --as-of-sequence 3` | `library_history` |
+| Resolve an alias | `terms "Night crew"` | `library_terms` |
+| Check a term's facts and evidence | `graph TERM_ID` | `library_graph` |
+| Prepare an edit | [Proposals API](library-walkthrough.md#review-the-change) | `library_propose` |
+
+Supply `--workspace` on every command and `--project` after discovery.
+For MCP, pass the corresponding `workspace`, `project` and `visibility` fields.
+When a response contains `next`, use it as `after` on the next page.
+Request `--history` on search only when you need past revisions.
+
+The CLI also supports `capture`, `proposals` and `preview PROPOSAL_ID`.
+A proposed edit carries the parent revision, expected reference, new text, reason and evidence.
+The human reviewer checks the digest and makes a separate decision about selecting a reference.
+[Library permissions](governed-library.md#set-up-a-project) describe who can review, manage and publish.
+
 ## The operating loop
 
 ```bash
@@ -310,6 +352,7 @@ An Engine older than the maintenance routes answers 404, which the client report
 ## MCP server
 
 `apps/mcp` is a stdio MCP server over the same HTTP API.
+See [project libraries](#project-libraries) for the eight tools that browse sources, open citations and propose edits.
 
 ```bash
 cd apps/mcp && npm ci && npm run build

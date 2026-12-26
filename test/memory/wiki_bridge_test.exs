@@ -33,6 +33,19 @@ defmodule OptimalEngine.Memory.WikiBridgeTest do
   # ---------------------------------------------------------------------------
 
   describe "extract_from_wiki_page/2" do
+    test "the same cited text is tracked independently by tenant and audience" do
+      page =
+        build_page("Dispatch on Thursday. {{cite: optimal://chunk/delivery}}", workspace_id: ws())
+
+      assert {:ok, [a]} = WikiBridge.extract_from_wiki_page(page)
+      assert {:ok, [b]} = WikiBridge.extract_from_wiki_page(%{page | audience: "staff"})
+      tenant = ws()
+      {:ok, _} = OptimalEngine.Tenancy.Tenant.create(%{id: tenant, name: tenant})
+      assert {:ok, [c]} = WikiBridge.extract_from_wiki_page(%{page | tenant_id: tenant})
+      assert length(Enum.uniq([a, b, c])) == 3
+      assert {:ok, []} = WikiBridge.extract_from_wiki_page(page)
+    end
+
     test "returns {:ok, []} when page has no cite directives" do
       page = build_page("## Summary\n\nNo citations here.\n")
       assert {:ok, []} = WikiBridge.extract_from_wiki_page(page)

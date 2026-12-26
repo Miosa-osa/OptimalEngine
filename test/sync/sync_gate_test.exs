@@ -328,16 +328,37 @@ defmodule OptimalEngine.SyncGateTest do
       refute carries?(sent, "41 million")
       refute table_sent?(sent, "chunk_embeddings", chunk)
       refute table_sent?(sent, "vectors", secret_id)
-      refute table_sent?(sent, "wiki_pages", ~s(["#{ctx.tenant}","deal-room","default",1]))
-      refute table_sent?(sent, "wiki_pages", ~s(["#{ctx.tenant}","memory-link","default",1]))
-      refute table_sent?(sent, "wiki_pages", ~s(["#{ctx.tenant}","fragment-link","default",1]))
+
+      refute table_sent?(
+               sent,
+               "wiki_pages",
+               ~s(["#{ctx.tenant}","#{ctx.ws}","deal-room","default",1])
+             )
+
+      refute table_sent?(
+               sent,
+               "wiki_pages",
+               ~s(["#{ctx.tenant}","#{ctx.ws}","memory-link","default",1])
+             )
+
+      refute table_sent?(
+               sent,
+               "wiki_pages",
+               ~s(["#{ctx.tenant}","#{ctx.ws}","fragment-link","default",1])
+             )
+
       refute about?(sent, cited.id)
 
       assert sent?(sent, "contexts", open_id)
       assert sent?(sent, "chunks", open_chunk)
       assert table_sent?(sent, "chunk_embeddings", open_chunk)
       assert table_sent?(sent, "vectors", open_id)
-      assert table_sent?(sent, "wiki_pages", ~s(["#{ctx.tenant}","docs-calendar","default",1]))
+
+      assert table_sent?(
+               sent,
+               "wiki_pages",
+               ~s(["#{ctx.tenant}","#{ctx.ws}","docs-calendar","default",1])
+             )
     end
 
     test "chunks of a labelled document are written at its class", ctx do
@@ -513,13 +534,23 @@ defmodule OptimalEngine.SyncGateTest do
          ctx do
       wiki(ctx, "plain-a", "Nothing is cited here", [])
       {_result, before} = push(ctx)
-      assert table_sent?(before, "wiki_pages", ~s(["#{ctx.tenant}","plain-a","default",1]))
+
+      assert table_sent?(
+               before,
+               "wiki_pages",
+               ~s(["#{ctx.tenant}","#{ctx.ws}","plain-a","default",1])
+             )
 
       restricted_source(ctx, "Something nobody may copy")
       wiki(ctx, "plain-b", "Nothing is cited here either", [])
 
       {_result, later} = push(ctx)
-      refute table_sent?(later, "wiki_pages", ~s(["#{ctx.tenant}","plain-b","default",1]))
+
+      refute table_sent?(
+               later,
+               "wiki_pages",
+               ~s(["#{ctx.tenant}","#{ctx.ws}","plain-b","default",1])
+             )
     end
 
     test "a chunk written at a class above the peer's stays home; one at the default does not",

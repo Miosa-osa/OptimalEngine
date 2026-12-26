@@ -46,6 +46,7 @@ defmodule OptimalEngine.TestSupport.OpenBaoStub do
       token: token,
       sealed: Keyword.get(opts, :sealed, false),
       mount: Keyword.get(opts, :mount, "secret"),
+      kv_upgrades: Keyword.get(opts, :kv_upgrades, 0),
       kv: Keyword.get(opts, :kv, 2),
       delete: Keyword.get(opts, :delete, :ok),
       read: Keyword.get(opts, :read, :ok),
@@ -177,8 +178,16 @@ defmodule OptimalEngine.TestSupport.OpenBaoStub do
         Agent.update(agent, &%{&1 | mount: name})
         send_resp(conn, 204, "")
 
+      {"POST", ["v1", "sys", "mounts", name]} when state.mount_enable == :raced ->
+        Agent.update(agent, &%{&1 | mount: name})
+        json(conn, 400, %{errors: ["path is already in use at #{name}/"]})
+
       {"POST", ["v1", "sys", "mounts", _name]} ->
         json(conn, 403, %{errors: ["permission denied"]})
+
+      {"POST", ["v1", ^mount, "data" | _path]} when state.kv_upgrades > 0 ->
+        Agent.update(agent, &%{&1 | kv_upgrades: &1.kv_upgrades - 1})
+        json(conn, 400, %{errors: ["Upgrading from non-versioned to versioned data. Please wait."]})
 
       {"POST", ["v1", ^mount, "data" | path]} when state.kv == 1 ->
         Agent.update(agent, &put_in(&1, [:secrets, Enum.join(path, "/")], body["data"]))

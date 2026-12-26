@@ -1,23 +1,34 @@
 # Data Model
 
-The data model is organized by lifecycle ownership. One physical database can
-hold many table groups, but each table group has one owning domain layer.
+A source, the instructions a team currently uses and the evidence for changing them can have different lifetimes.
+This page maps those records to their owners and to selected tables in the default SQLite store.
+For the complete definitions see the [store migrations](../../lib/optimal_engine/store/migrations.ex) and [library schema](../../lib/optimal_engine/library/schema.ex).
 
 ## Hierarchy
 
+The authenticated key identifies the tenant.
+An organization groups workspaces in that tenant.
+A node represents an area of work inside one workspace.
+
 ```text
-Tenant / Organization
-  -> Workspace
-    -> Node graph
-      -> Node
-        -> Sources, Signals, Claims, Facts, Memories, Workflows, Skills
+Tenant
+  └─ Organization
+       └─ Workspace · default:field
+            └─ Operation node · dispatch
+                 └─ Project binding · dispatch
+                      ├─ Private library · owner A
+                      ├─ Private library · owner B
+                      └─ Team library · members with access
 ```
 
-`Tenant` and `Organization` are the outer governance boundary. A single person
-can run one organization for themselves. A company can run many Workspaces under
-one organization. Projects, deals, engagements, campaigns, cases, accounts, and
-initiatives are usually Node types or Node labels inside a Workspace, not peers
-of Workspace.
+The diagram shows three possible spaces for the same node.
+Each one has independent documents, terms, references and history.
+Changing visibility selects a different space.
+[Publishing a copy](../guides/governed-library.md#transfer-an-approved-copy) requires a separate decision.
+
+A workspace can also hold sources outside project libraries.
+The [first local check](../../GETTING_STARTED.md) searches a workspace signal.
+The [library walkthrough](../guides/library-walkthrough.md) opens a particular document revision and section.
 
 ## Core Lifecycle Objects
 
@@ -42,16 +53,39 @@ of Workspace.
 
 ## Workspace Tables
 
-```text
-tenants / organizations
-workspaces
-nodes
-node_types
-node_relationships
-node_members
-routing_rules
-topology_change_requests
-```
+| Question | Selected tables |
+| --- | --- |
+| Which organization owns this workspace? | `tenants`, `organizations`, `workspaces` |
+| What can identify or relate units of work? | `nodes`, `node_types`, `node_relationships` |
+| Who is the caller and which grants apply? | `api_keys`, `principals`, `principal_groups`, `workspace_members`, `node_members`, `acls` |
+| What governs placement and structural changes? | `routing_rules`, `topology_change_requests` |
+
+An authenticated library request still needs the relevant operation scopes, workspace access, classification clearance and a project grant.
+The [access checks](../../lib/optimal_engine/library/access.ex) derive the private owner from the caller.
+
+## Project Library Tables
+
+Consider the instruction “Dispatch signs off the last delivery.”
+A supervisor records that Scheduling now owns the step.
+The editor saves the correction as evidence and proposes a change to the playbook.
+
+| What the user does | Where to look | What stays stable |
+| --- | --- | --- |
+| Bind the project | `library_spaces` | Tenant, organization, workspace, project, visibility and owner identify the space. The binding records the node ID. |
+| Save the playbook and the correction | `library_documents`, `library_revisions` | Each source gets its own document. The first revision remains the master. |
+| Ask Change Agent to prepare an edit | `library_proposals`, `library_events` | The proposal records the proposed change and digest. The current reference still points to Dispatch. |
+| Approve the proposal, then adopt it | `library_revisions`, `library_documents`, `library_events` | Approval creates a revision. Adoption moves `reference_id`. The old revision still opens. |
+| Name the team and process | `library_terms`, `library_labels` | “Night crew” resolves to the `scheduling` key. An updated definition gets a new version. |
+| Record who owns sign-off | `library_facts` | The relationship pins both term versions, the revision, the section number and its digest. Retraction preserves the earlier assertion. |
+| Search and reopen a citation | `library_sections`, `library_fts`, `library_embeddings` | Search finds a section. Open its revision to verify the original wording. Embeddings are optional. |
+| Prepare an approved transfer | `library_releases` | A release identifies the selected revision, approval, package and digest. The receiver keeps its own history. |
+
+The [ontology](../../lib/optimal_engine/library/graph.ex) decides which term types can participate in each relationship.
+Here a `team` can own a `process`.
+These library assertions and the workspace retrieval graph have different records and access paths.
+A library fact has its own evidence and history, separate from a claim promoted through Memory Core.
+
+[Run the example](../guides/library-walkthrough.md#review-the-change) · [Inspect the API tests](../../test/api/library_test.exs) · [Compare storage providers](../guides/postgres-provider.md)
 
 ## Memory Tables
 
@@ -76,7 +110,9 @@ derivation_ledger
 ```text
 contexts
 chunks
-FTS/search projections
+contexts_fts
+memories_fts
+graph_edges
 context_packages
 memory_associations
 memory_reconstruction_runs
@@ -84,9 +120,8 @@ memory_reconstruction_steps
 memory_association_paths
 memory_path_priors
 memory_consolidation_proposals
-retrieval_audit
 active_memory_pools
-pool_observations
+observations
 workflow_traces
 generalized_workflows
 procedural_memory_objects
@@ -100,8 +135,10 @@ model_call_operations
 mcp_tool_definitions
 tool_call_runs
 model_call_runs
-policies
-audit_events
+authority_policies
+authority_requests
+authority_evidence
+retention_policies
 evaluation_runs
 evaluation_cases
 optimality_assessments
@@ -116,6 +153,7 @@ Durable governed objects should carry these fields or links when applicable:
 ```text
 id
 tenant_id
+organization_id
 workspace_id
 node_id / scope
 lifecycle_state
@@ -134,28 +172,18 @@ audit_event_links
 
 ## Storage Rule
 
-```text
-SQLite is the canonical store of the default build, in one Engine instance that holds every store inside it.
-Postgres is an optional provider for scale (an `OPTIMAL_STORE=postgres` store that holds the same tables).
-Raw artifact storage preserves evidence.
-Indexes/caches/projections are rebuildable.
-Markdown/wiki/app/API views are surfaces, not separate truth.
-```
+A local Engine uses SQLite by default.
+An Engine configured with `OPTIMAL_STORE=postgres` uses PostgreSQL for the canonical database.
+The [storage map](../architecture/STORAGE-AND-PROJECTION-MAP.md) distinguishes original assets and durable records from indexes and projections.
+Back up the original files as well as the database and protect the recovery keys separately.
+Rehearse the [restore procedure](../guides/installation-and-deployment.md#backup-and-restore) on an isolated copy.
 
 ## Enterprise Rule
 
-Multi-user use does not change the model. It makes scope mandatory:
+Use the full workspace ID returned by the server.
+An active workspace ID has the form `<tenant_id>:<slug>`.
+The `hierarchy` audit checks organization ownership, workspace IDs, node parents, types and relationships.
 
-```text
-every durable write has tenant_id
-every workspace object has workspace_id
-every Node-scoped object has a stable node_id or explicit scope
-
-Active Workspace identifiers are canonicalized as `<tenant_id>:<slug>`.
-The `hierarchy` audit verifies Organization ownership, canonical Workspace identifiers, Node parent integrity, Node Type scope, and Node Relationship scope.
-every external action has actor_id and audit_event_links
-every generated object has derivation_ledger_links
-```
-
-If a feature cannot answer which tenant, workspace, Node, actor, policy, and
-source evidence own it, it is not ready for shared organizational use.
+For a shared integration, check the caller, effective workspace, affected object, authorization decision and supporting source.
+Preserve the request ID when retrying the same library operation.
+When a client changes the desired action, read the current state and use a fresh request ID.

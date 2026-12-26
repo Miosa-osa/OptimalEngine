@@ -14,7 +14,6 @@ defmodule OptimalEngine.API.Reader do
   :sync_serve_max_class` (default `confidential`), as a replication peer is.
   """
 
-  alias OptimalEngine.API.Actor
   alias OptimalEngine.Auth.ApiKey
   alias OptimalEngine.ReadScope
   alias OptimalEngine.Sync
@@ -24,28 +23,11 @@ defmodule OptimalEngine.API.Reader do
   def scope(conn, opts \\ []) do
     case conn.assigns[:current_api_key] do
       %ApiKey{} = key ->
-        %ReadScope{
-          tenant_id: conn.assigns[:current_tenant] || "default",
-          principal: Actor.of(conn),
-          labels: grant(key, "allowed_security_labels"),
-          partitions: grant(key, "allowed_partitions"),
-          acl_absent: :allow,
-          ceiling: if(opts[:ceiling], do: Gate.class_rank(Sync.serve_max_class()))
-        }
+        ceiling = if opts[:ceiling], do: Gate.class_rank(Sync.serve_max_class())
+        ReadScope.for_key(key, ceiling)
 
       _anonymous ->
         nil
     end
   end
-
-  # An element that is not a string grants nothing (a map or a list in the
-  # metadata of a key is not a label), instead of failing the request.
-  defp grant(%ApiKey{metadata: %{} = metadata}, name) do
-    case Map.get(metadata, name) do
-      grants when is_list(grants) -> for grant <- grants, is_binary(grant), do: grant
-      _ -> []
-    end
-  end
-
-  defp grant(_key, _name), do: []
 end

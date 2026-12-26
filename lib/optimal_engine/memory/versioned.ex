@@ -43,7 +43,7 @@ defmodule OptimalEngine.Memory.Versioned do
   """
 
   alias OptimalEngine.Memory.Versioned.Erasure
-  alias OptimalEngine.Store
+  alias OptimalEngine.{ReadScope, Store}
   alias OptimalEngine.Memory.Versioned.Embeddings, as: MemoryEmbeddings
   alias OptimalEngine.Memory.Versioned.Store, as: VStore
   alias OptimalEngine.Memory.Surfacer
@@ -140,36 +140,25 @@ defmodule OptimalEngine.Memory.Versioned do
   """
   @spec create(map()) :: {:ok, t()} | {:error, term()}
   def create(%{content: content} = attrs) when is_binary(content) and content != "" do
-    workspace_id = Map.get(attrs, :workspace_id, Workspace.default_id())
-    tenant_id = Map.get(attrs, :tenant_id) || workspace_tenant(workspace_id)
-    audience = Map.get(attrs, :audience, "default")
-    dedup_policy = resolve_dedup_policy(attrs)
-    content_hash = compute_content_hash(content)
+    attrs = scoped(attrs)
+    policy = resolve_dedup_policy(attrs)
+    hash = compute_content_hash(content)
 
-    case dedup_policy do
-      "always_insert" ->
-        do_insert(attrs, workspace_id, tenant_id, audience, content, content_hash)
+    existing =
+      if policy in ["return_existing", "bump_version"], do: existing(attrs, hash), else: :new
 
-      policy when policy in ["return_existing", "bump_version"] ->
-        case VStore.find_by_content_hash(tenant_id, workspace_id, audience, content_hash) do
-          {:ok, existing_row} ->
-            existing = row_to_struct(existing_row)
+    case existing do
+      :new ->
+        do_insert(attrs, attrs.workspace_id, attrs.tenant_id, attrs.audience, content, hash)
 
-            if policy == "bump_version" do
-              update(existing.id, attrs)
-            else
-              {:ok, %{existing | was_existing: true}}
-            end
+      {:ok, memory} when policy == "bump_version" ->
+        update(memory.id, attrs)
 
-          {:error, :not_found} ->
-            do_insert(attrs, workspace_id, tenant_id, audience, content, content_hash)
+      {:ok, memory} ->
+        {:ok, %{memory | was_existing: true}}
 
-          other ->
-            other
-        end
-
-      _ ->
-        do_insert(attrs, workspace_id, tenant_id, audience, content, content_hash)
+      {:error, _} = error ->
+        error
     end
   end
 
@@ -359,7 +348,7 @@ defmodule OptimalEngine.Memory.Versioned do
     with {:ok, mem} <- get(id) do
       root_id = mem.root_memory_id || mem.id
 
-      case VStore.get_version_chain(root_id, mem.workspace_id) do
+      case VStore.get_version_chain(root_id, mem.workspace_id, mem.tenant_id) do
         {:ok, rows} -> {:ok, Enum.map(rows, &row_to_struct/1)}
         other -> other
       end
@@ -430,11 +419,61 @@ defmodule OptimalEngine.Memory.Versioned do
   # Private helpers
   # ---------------------------------------------------------------------------
 
-  # Actual insert path — shared by create/1 (new row) after dedup check.
-  # A memory belongs to its workspace's tenant, as a context does
-  # (Workspace.tenant_of/1): a caller that names only the workspace gets that
-  # tenant, so tenant-scoped retrieval finds the memory.
-  defp workspace_tenant(workspace_id), do: Workspace.tenant_of(workspace_id)
+  @doc false
+  def scoped(attrs) do
+    workspace = attrs[:workspace_id] || Workspace.default_id()
+
+    Map.merge(attrs, %{
+      workspace_id: workspace,
+      tenant_id: attrs[:tenant_id] || Workspace.tenant_of(workspace),
+      audience: attrs[:audience] || "default"
+    })
+  end
+
+  # The unique index covers every live memory in this audience. Before staging
+  # a claim, make sure an exact collision cannot expose a hidden source.
+  @doc false
+  def check_match(%{read_scope: reader} = attrs) when not is_nil(reader) do
+    case existing(attrs, compute_content_hash(attrs.content)) do
+      {:error, _} = error -> error
+      _ -> :ok
+    end
+  end
+
+  def check_match(_), do: :ok
+
+  defp existing(attrs, hash) do
+    case VStore.find_by_content_hash(attrs.tenant_id, attrs.workspace_id, attrs.audience, hash) do
+      {:ok, row} ->
+        case visible(attrs[:read_scope], attrs.workspace_id, [row_to_struct(row)]) do
+          [memory] -> {:ok, memory}
+          [] -> {:error, :duplicate_content}
+        end
+
+      {:error, :not_found} ->
+        :new
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  @doc false
+  def visible(:write_only, _, _), do: []
+
+  def visible(reader, workspace, memories) do
+    {kept, _} =
+      ReadScope.filter(
+        reader,
+        workspace,
+        "memories",
+        memories,
+        & &1.id,
+        &"optimal://memory/#{&1.workspace_id}/#{&1.id}"
+      )
+
+    kept
+  end
 
   defp do_insert(attrs, workspace_id, tenant_id, audience, content, content_hash) do
     id = generate_id()
@@ -563,12 +602,11 @@ defmodule OptimalEngine.Memory.Versioned do
     )
   end
 
-  defp notify_surfacer(%__MODULE__{workspace_id: ws_id, id: mem_id, metadata: meta}) do
-    if function_exported?(Surfacer, :notify_memory_added, 3) do
-      Surfacer.notify_memory_added(ws_id, mem_id, meta)
-    end
-
-    :ok
+  defp notify_surfacer(mem) do
+    Surfacer.notify_memory_added(mem.workspace_id, mem.id, %{
+      tenant_id: mem.tenant_id,
+      audience: mem.audience
+    })
   end
 
   defp generate_id do

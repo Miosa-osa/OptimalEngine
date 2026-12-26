@@ -28,8 +28,8 @@ defmodule OptimalEngine.Authority.ConfidentialPolicyTest do
       Workspace.create(%{
         tenant_id: tenant,
         organization_id: org,
-        slug: "agency-miosa",
-        name: "Agency MIOSA",
+        slug: "example-agency",
+        name: "Example Agency",
         metadata: %{"data_class" => "confidential"}
       })
 
@@ -37,8 +37,8 @@ defmodule OptimalEngine.Authority.ConfidentialPolicyTest do
       Workspace.create(%{
         tenant_id: tenant,
         organization_id: org,
-        slug: "clinic-iq",
-        name: "ClinicIQ",
+        slug: "northwind",
+        name: "Northwind",
         metadata: %{"data_class" => "confidential"}
       })
 
@@ -46,8 +46,8 @@ defmodule OptimalEngine.Authority.ConfidentialPolicyTest do
       Workspace.create(%{
         tenant_id: tenant,
         organization_id: org,
-        slug: "roberto-mind",
-        name: "Roberto Mind",
+        slug: "alex-mind",
+        name: "Alex Mind",
         metadata: %{"data_class" => "restricted"}
       })
 
@@ -60,7 +60,7 @@ defmodule OptimalEngine.Authority.ConfidentialPolicyTest do
         metadata: %{"data_class" => "internal"}
       })
 
-    owner_id = "user:roberto-#{n}"
+    owner_id = "user:alex-#{n}"
     approver_id = "user:approver-#{n}"
     monica_id = "user:monica-#{n}"
     agent_id = "agent:helper-#{n}"
@@ -177,7 +177,7 @@ defmodule OptimalEngine.Authority.ConfidentialPolicyTest do
           call(:post, "/api/ingest", ctx.member, %{
             "workspace" => ctx.agency,
             "title" => "Client Kickoff Notes",
-            "text" => "Monica recorded the client kickoff action items for Agency MIOSA.",
+            "text" => "Monica recorded the client kickoff action items for Example Agency.",
             "write_files" => false
           })
 
@@ -432,7 +432,7 @@ defmodule OptimalEngine.Authority.ConfidentialPolicyTest do
          ctx do
       with_auth(fn ->
         for mode <- ~w(off observe enforce) do
-          :ok = Authority.set_mode(ctx.tenant, mode, "user:roberto")
+          :ok = Authority.set_mode(ctx.tenant, mode, "user:alex")
 
           health = call(:get, "/api/health", ctx.member)
           assert health.status == 200
@@ -468,9 +468,9 @@ defmodule OptimalEngine.Authority.ConfidentialPolicyTest do
         )
 
       {:ok, _} =
-        Authority.publish_policy(ctx.tenant, "tenant", ctx.tenant, empty_pack, "user:roberto")
+        Authority.publish_policy(ctx.tenant, "tenant", ctx.tenant, empty_pack, "user:alex")
 
-      :ok = Authority.set_mode(ctx.tenant, "enforce", "user:roberto")
+      :ok = Authority.set_mode(ctx.tenant, "enforce", "user:alex")
 
       with_auth(fn ->
         health = call(:get, "/api/health", ctx.member)

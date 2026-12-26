@@ -1,5 +1,5 @@
 defmodule OptimalEngine.VersionTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias OptimalEngine.Version
 
@@ -7,8 +7,8 @@ defmodule OptimalEngine.VersionTest do
     info = Version.info()
 
     assert info.application == "optimal_engine"
-    assert info.version == "0.5.0"
-    assert info.release_channel == "dev"
+    assert info.version == "0.6.0"
+    assert info.release_channel == System.get_env("OPTIMAL_RELEASE_CHANNEL", "dev")
     assert "dev" in Version.release_channels()
     contract = File.read!(Path.expand("../engine-contract.json", __DIR__)) |> Jason.decode!()
     assert info.repository == contract["repository"]
@@ -18,13 +18,14 @@ defmodule OptimalEngine.VersionTest do
     assert "bundle_jobs_v1" in info.capabilities
     # The routes `POST /api/maintenance/graph/backfill` and
     # `POST /api/maintenance/embeddings {"kind": "chunks"}` run durable jobs.
+    assert "governed_library_v1" in info.capabilities
     assert "maintenance_jobs_v1" in info.capabilities
     assert info.version == contract["version"]
     assert info.expected_migration == contract["expected_migration"]
     assert info.git_sha =~ ~r/^(unknown|[0-9a-f]{40})$/
     assert {:ok, _datetime, 0} = DateTime.from_iso8601(info.build_timestamp)
     assert info.api_version == "v1"
-    assert info.expected_migration == 94
+    assert info.expected_migration == 99
     assert info.components.evidence_plan == "evidence-plan-v1"
     assert info.components.profile_router == "profile-router-v1"
     assert info.components.candidate_portfolio == "candidate-portfolio-v1"

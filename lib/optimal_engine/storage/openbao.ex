@@ -431,23 +431,7 @@ defmodule OptimalEngine.Storage.OpenBao do
         guarded_call(config, :post, "/v1/#{config.mount}/data/#{segments}", body, opts)
       end
 
-      case write.() do
-        {:ok, 200, body} ->
-          {:ok, written_version(body)}
-
-        {:ok, 204, _body} ->
-          {:error, :openbao_not_kv_version_2}
-
-        {:ok, status, body} = missing when status in [400, 404] ->
-          cond do
-            no_route?(body) -> enable_kv_and_retry(config, write, opts)
-            cas_mismatch?(body) -> {:error, :openbao_cas_mismatch}
-            true -> failure(missing)
-          end
-
-        other ->
-          failure(other)
-      end
+      write_kv(write, Keyword.get(opts, :mount_retries, 10), fn -> enable_kv(config, opts) end)
     end
   end
 
@@ -466,13 +450,18 @@ defmodule OptimalEngine.Storage.OpenBao do
   # A freshly initialised server has no secrets engine at all. Enabling the
   # mount needs a token allowed to (the in-guest root token is); a new KV
   # version 2 mount can take a moment before it routes writes.
-  defp enable_kv_and_retry(config, write, opts) do
+  defp enable_kv(config, opts) do
     mount_body = %{type: "kv", options: %{version: "2"}, description: "Optimal Engine secrets"}
+    occupied = "path is already in use at #{config.mount}/"
 
     case guarded_call(config, :post, "/v1/sys/mounts/#{config.mount}", mount_body, opts) do
       {:ok, status, _body} when status in [200, 204] ->
         Logger.info("OpenBao: enabled the KV version 2 mount #{config.mount} for Engine secrets.")
-        retry_write(write, Keyword.get(opts, :mount_retries, 10))
+        :ok
+
+      # A concurrent writer may have enabled this exact mount first.
+      {:ok, 400, %{"errors" => [^occupied]}} ->
+        :ok
 
       {:ok, status, _body} when status in [401, 403] ->
         {:error, :openbao_mount_missing}
@@ -482,22 +471,31 @@ defmodule OptimalEngine.Storage.OpenBao do
     end
   end
 
-  defp retry_write(write, attempts) do
+  # Only repeat a request the server explicitly rejected before storing data.
+  # Every attempt uses the original CAS and the same bounded wait budget.
+  defp write_kv(write, attempts, enable) do
     case write.() do
       {:ok, 200, body} ->
         {:ok, written_version(body)}
 
+      {:ok, 204, _body} ->
+        {:error, :openbao_not_kv_version_2}
+
+      {:ok, 400, %{"errors" => ["Upgrading from non-versioned to versioned data." <> _]}} ->
+        wait_for_kv(write, attempts, {:openbao_status, 400})
+
       {:ok, status, body} = other when status in [400, 404] ->
+        missing = no_route?(body)
+
         cond do
-          no_route?(body) and attempts > 0 ->
-            Process.sleep(100)
-            retry_write(write, attempts - 1)
-
-          no_route?(body) ->
-            {:error, :openbao_mount_missing}
-
           cas_mismatch?(body) ->
             {:error, :openbao_cas_mismatch}
+
+          missing and is_function(enable, 0) ->
+            with :ok <- enable.(), do: write_kv(write, attempts, nil)
+
+          missing ->
+            wait_for_kv(write, attempts, :openbao_mount_missing)
 
           true ->
             failure(other)
@@ -507,6 +505,13 @@ defmodule OptimalEngine.Storage.OpenBao do
         failure(other)
     end
   end
+
+  defp wait_for_kv(write, attempts, _reason) when is_integer(attempts) and attempts > 0 do
+    Process.sleep(100)
+    write_kv(write, attempts - 1, nil)
+  end
+
+  defp wait_for_kv(_write, _attempts, reason), do: {:error, reason}
 
   # ─── transit ─────────────────────────────────────────────────────────────
 

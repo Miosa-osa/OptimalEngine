@@ -17,7 +17,7 @@
 set -u
 umask 077
 
-OPTIMAL_CLI_VERSION=0.5.0
+OPTIMAL_CLI_VERSION=0.6.0
 DEFAULT_URL=http://127.0.0.1:4200
 
 PROG=${0##*/}
@@ -268,7 +268,7 @@ json_controls() {
   _jc="s/$(printf '\342\200\250')/\\\\u2028/g;s/$(printf '\342\200\251')/\\\\u2029/g"
   _jn=128
   while [ "$_jn" -le 159 ]; do
-    _jc="$_jc;s/$(printf "\\302\\$(printf '%o' "$_jn")")/\\\\u00$(printf '%02x' "$_jn")/g"
+    _jc="$_jc;s/$(printf '%b' "\\0302\\0$(printf '%o' "$_jn")")/\\\\u00$(printf '%02x' "$_jn")/g"
     _jn=$((_jn + 1))
   done
   LC_ALL=C tr '\001-\010\013-\037\177' '?' | LC_ALL=C sed "$_jc"
@@ -313,18 +313,30 @@ value_opt() {
       ttl | sender | domain | label | channel | text | since | name | workspaces | date | query | \
       audience | justification | for | slug | days | bandwidth | correlation-id | summary | out | \
       after | until | format | as-of | mode | bucket | from | to | metric | peer | table | \
-      origin) return 0 ;;
+      origin | source | request-id | section | as-of-sequence | project | visibility) return 0 ;;
   esac
   return 1
 }
 bool_opt() {
   case $1 in
-    verbose | pretty | raw | literal | disposable | force | help | version | transcript | apply) return 0 ;;
+    verbose | pretty | raw | literal | disposable | force | help | version | transcript | apply | history | async) return 0 ;;
   esac
   return 1
 }
 setopt() {
   _so=$1
+  case $_so in
+    workspace | project | visibility | api | url)
+      case $2 in '' | -* | *[[:space:]]*) usage_die "--$_so needs a value" ;; esac
+      case $_so in
+        workspace) _seen=${O_workspace+x} ;;
+        project) _seen=${O_project+x} ;;
+        visibility) _seen=${O_visibility+x} ;;
+        api | url) _seen=${O_api+x} ;;
+      esac
+      [ -z "$_seen" ] || usage_die "--$_so given twice"
+      ;;
+  esac
   [ "$_so" = url ] && _so=api
   _so=$(printf '%s' "$_so" | tr '-' '_')
   eval "O_$_so=\$2"
@@ -425,7 +437,7 @@ use_profile_key() {
 
 resolve_config() {
   _cfg_home=${XDG_CONFIG_HOME:-${HOME:-}/.config}
-  P_URL= P_KEY= P_KEY_FILE= P_WS= PROFILE= PROFILE_EXPLICIT=
+  P_URL='' P_KEY='' P_KEY_FILE='' P_WS='' PROFILE='' PROFILE_EXPLICIT=''
   _pf=${O_profile:-${OPTIMAL_PROFILE:-}}
   if [ -n "$_pf" ]; then
     case $_pf in */*) PROFILE=$_pf ;; *) PROFILE=$_cfg_home/optimal/profiles/$_pf ;; esac
@@ -484,7 +496,7 @@ resolve_config() {
   elif [ -n "$_profile_key_ok" ]; then
     use_profile_key
   else
-    CFG_KEY= CFG_KEY_SRC=
+    CFG_KEY='' CFG_KEY_SRC=''
   fi
   CFG_KEY=$(trim "$CFG_KEY")
   case $CFG_KEY in *"$NL"* | *"$CR"*) die "$EX_CONFIG" "the API key from $CFG_KEY_SRC contains a line break" ;; esac
@@ -501,7 +513,7 @@ resolve_config() {
   elif [ -n "$P_WS" ]; then
     CFG_WS=$P_WS CFG_WS_SRC="profile $PROFILE"
   else
-    CFG_WS= CFG_WS_SRC=
+    CFG_WS='' CFG_WS_SRC=''
   fi
 
   TIMEOUT=${O_timeout:-${OPTIMAL_TIMEOUT:-120}}
@@ -768,6 +780,10 @@ call() {
       fi
       ;;
     404)
+      if [ "$_ce" = workspace_not_registered ]; then
+        print_error_body
+        die 1 "HTTP 404 from $_cm $_cp: $_ce. Run '$PROG workspaces' and use the full workspace ID."
+      fi
       # The Engine serves no such route (not a missing record): see maint.
       if [ -n "${NO_ROUTE:-}" ] && [ "$_ce" = "not found" ]; then
         die "$EX_CONFIG" "$NO_ROUTE"
@@ -1145,6 +1161,12 @@ Loops
   loops extract [ws] [--since]
 
 Retrieve
+  library projects --workspace <id> [--visibility private|team] [--after <slug>]
+  library <command> --project <slug> --workspace <id> [--visibility private|team]
+      list, status, search "question" [--history] [--mode lexical|hybrid|semantic]
+      open <revision> [--section <n>]
+      history <document>, graph [id], terms [label], proposals, preview <proposal>
+      capture <note|-> --title <name> --source <id> --request-id <id> [--origin voice]
   search "query" [ws] [--limit] [--offset] [--type memory] [--as-of iso8601] [--mode lexical|hybrid|auto]
                                                                         (alias: find)
   grep "query" [ws] [--intent] [--scale] [--modality] [--literal] [--path] [--as-of iso8601]
@@ -1239,10 +1261,12 @@ EOF
 
 parse_args "$@"
 eval "set -- $POS"
-for _num in limit offset timeout; do
-  eval "_nv=\${O_$_num:-}"
-  int64_ok "$_nv" || usage_die "--$_num takes a whole number, at most 9223372036854775807"
-done
+check_number() {
+  int64_ok "$2" || usage_die "--$1 takes a whole number, at most 9223372036854775807"
+}
+check_number limit "${O_limit:-}"
+check_number offset "${O_offset:-}"
+check_number timeout "${O_timeout:-}"
 
 if [ -n "${O_version:-}" ]; then
   printf '%s %s\n' "$PROG" "$OPTIMAL_CLI_VERSION"
@@ -1338,6 +1362,61 @@ case $CMD in
         ;;
       *) usage_die "unknown loops command '$_sub'" ;;
     esac
+    ;;
+  library)
+    [ $# -ge 1 ] || usage_die "library requires a command"
+    _sub=$1
+    shift
+    too_many $# 1 "library $_sub"
+    use_ws
+    [ -n "$WS" ] || usage_die "library requires a workspace"
+    _v=${O_visibility:-private}
+    case $_v in private|team) ;; *) usage_die "visibility must be private or team" ;; esac
+    if [ "$_sub" = projects ]; then
+      [ "$#" -eq 0 ] && [ -z "${O_project:-}" ] || usage_die "library projects lists all accessible projects in the workspace"
+      get /api/library/projects "" workspace "$WS" visibility "$_v" after "${O_after:-}"
+      exit 0
+    fi
+    [ -n "${O_project:-}" ] || usage_die "library requires --project <slug>"
+    case $_sub in
+      proposals) _lp=proposals; set -- after "${O_after:-}" ;;
+      list) _lp=documents; set -- type "${O_type:-}" after "${O_after:-}" ;;
+      search) _lp=search; _q=$(need_text "${1:-}" question) || exit
+              set -- q "$_q" history "${O_history:+true}" mode "${O_mode:-}" ;;
+      open | history | preview)
+        case ${1:-} in ""|*[!A-Za-z0-9_-]*) usage_die "missing or invalid library id" ;; esac
+        case $_sub in
+          open) _lp=revisions/$1; set -- section "${O_section:-}" ;;
+          history) _lp=history/$1; set -- as_of_sequence "${O_as_of_sequence:-}" after "${O_after:-}" ;;
+          preview) _lp=proposals/$1; set -- ;;
+        esac ;;
+      graph) _lp=graph; set -- id "${1:-}" as_of_sequence "${O_as_of_sequence:-}" after "${O_after:-}" ;;
+      terms) _lp=terms; set -- label "${1:-}" after "${O_after:-}" ;;
+      status) _lp=status; set -- ;;
+      capture)
+        [ -n "${O_title:-}" ] && [ -n "${O_source:-}" ] && [ -n "${O_request_id:-}" ] || usage_die "library capture needs --title, --source and --request-id"
+        # Shell substitution and awk normally remove trailing newlines.
+        # Keep a sentinel through both steps to preserve the exact transcript.
+        if [ "${1:-}" = - ]; then
+          mktmp
+          head -c 1000001 >"$_t" || die 1 "cannot read library text"
+          _size=$(wc -c <"$_t")
+          [ "$_size" -le 1000000 ] || usage_die "library text exceeds 1000000 bytes"
+          [ "$_size" -eq "$(LC_ALL=C tr -d '\000' <"$_t" | wc -c)" ] || usage_die "library text contains NUL"
+          _raw=$(cat "$_t" && printf '.') || die 1 "cannot read library text"
+        else
+          _raw="${1:-}."
+        fi
+        [ -n "$(trim "${_raw%.}")" ] || usage_die "missing note or -"
+        _encoded=$(jstr "$_raw") || die 1 "cannot encode library text"
+        _text="${_encoded%.\"}\""
+        post /api/library/capture "$(jobj workspace "$WS" project "$O_project" visibility "$_v" \
+          title "$O_title" type "${O_type:-note}" source "$O_source" origin "${O_origin:-manual}" \
+          request_id "$O_request_id" @content "$_text")"
+        exit 0 ;;
+      *) usage_die "unknown library command '$_sub'" ;;
+    esac
+    get "/api/library/$_lp" "" workspace "$WS" project "$O_project" visibility "$_v" "$@"
     ;;
   search | find)
     too_many $# 2 "$CMD"
@@ -1750,7 +1829,7 @@ case $CMD in
     ;;
   backup)
     too_many $# 0 backup
-    post /api/backup "$(jobj name "${O_name:-}")"
+    post /api/backup "$(jobj name "${O_name:-}" @async "${O_async:+true}")"
     ;;
   start)
     too_many $# 0 start

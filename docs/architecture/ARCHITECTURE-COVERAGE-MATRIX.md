@@ -1,104 +1,70 @@
-# Architecture Coverage Matrix
+# Architecture coverage matrix
 
-This matrix checks whether the important ideas we studied have a home in
-Optimal Engine.
+When a delivery is late, two questions come up.
+Who signs off tonight, and what did the instructions say last week?
+The current reference answers the first question.
+A citation to the earlier revision answers the second.
 
-The answer is: yes, the architecture now covers the major concepts, but many of
-them are still target lifecycle services rather than implemented code.
+Use this map to find the implementation and a way to test each part of that example.
+The [original build sequence](OPTIMIZED-BUILD-PHASES.md) explains the order of development.
+For a running Engine, verify its [version and capabilities](../guides/versioning-and-releases.md) before using these features.
 
-## Coverage Verdict
+## Coverage verdict
 
-| Area | Covered in target architecture? | Built in code today? | Build gate |
-| --- | --- | --- | --- |
-| Workspace and Node topology | Yes | Partial | Topology And Workspace Surface Foundation |
-| Markdown/HTML/wiki surface | Yes | Partial | Topology And Workspace Surface Foundation |
-| Source Package / raw evidence | Yes | Partial | Evidence Intake |
-| Multimodal data anatomy | Yes | Partial | Evidence Intake |
-| Signal classification and routing | Yes | Built legacy path | Evidence Intake |
-| Claims vs Facts | Yes | Schema only | Truth Lifecycle |
-| Memory Objects / institutional meaning | Yes | Schema only | Truth Lifecycle |
-| Episode and Memory Detail objects | Yes | Schema only | Workflow And Skill Promotion |
-| Derivation Ledger / provenance | Yes | Partial | Evidence Intake and later gates |
-| Relationship Edges | Yes | Schema only | Truth Lifecycle |
-| Temporal validity and supersession | Yes | Fields/schema, not behavior | Truth Lifecycle |
-| Confidence and precision | Yes | Fields/schema, not policy | Truth Lifecycle |
-| Security-aware retrieval | Yes | Partial/post-filter path | Governed Recall |
-| Retrieval Package / Context Package | Yes | Schema only / compatibility context exists | Governed Recall |
-| Active Memory Pools | Yes | Schema only | Agent Work Loop |
-| Tool/model governance | Yes | Schema only / connectors exist elsewhere | Agent Work Loop |
-| Workflow Trace to Skill Package | Yes | Schema only | Workflow And Skill Promotion |
-| Export records and projection health | Yes | Target | Topology And Workspace Surface Foundation |
-| Benchmarks, evals, doctor commands | Yes | Partial/target | Evaluation And Recovery |
-| Backup/rebuild of derived artifacts | Yes | Target | Evaluation And Recovery |
+| What to verify | How to check it |
+| --- | --- |
+| A caller can only select an authorized workspace and project. | [Project discovery and access tests](../../test/api/library_test.exs) exercise missing grants, group denials, private owners, workspace boundaries and classification. |
+| A source stays available after interpretation. | [Run the supplier example](../../GETTING_STARTED.md). Reopen the cited signal and compare it with the original text. |
+| A claim needs a decision before it becomes a fact. | [Claim review tests](../../test/memory_core/claim_review_test.exs) exercise approval, rejection, stale evidence and supersession. |
+| A playbook can change while old citations still work. | [Run the two-revision example](../guides/library-walkthrough.md#check-both-versions). Check the old text, new text and reference ID. |
+| A team can receive a selected copy while private work stays private. | [Run the transfer check](../../benchmarks/README.md#governed-library-measurements) with two disposable Engines and separate keys. |
+| A task has its own working context. | [Pool ownership tests](../../test/api/active_pool_ownership_test.exs) exercise the access boundary for a caller opening a pool. |
+| An operator can recover the records. | [Backup tests](../../test/ops/backup_test.exs) verify snapshots and rejected restores. Rehearse the [full recovery procedure](../guides/installation-and-deployment.md#backup-and-restore) with assets and keys. |
 
-## Source Paper Concepts
+## From a name to a supported fact
 
-| Concept | Optimal Engine placement | Notes |
+The dispatcher says “Night crew handles sign-off now.”
+The team needs to agree on what the words mean, which relationship is valid and which document proves it.
+
+```mermaid
+flowchart TD
+  grant{Access to this project?} -->|Denied| stop[Stop]
+  grant -->|Allowed| label[Alias · Night crew]
+  label --> team[Team · Scheduling]
+  team --> rule{Can a team own a process?}
+  process[Process · Delivery sign-off] --> rule
+  rule -->|Allowed| fact[Scheduling owns delivery sign-off]
+  text[Adopted playbook · section 1] --> fact
+  fact --> read[Open that section with the reader's grants]
+```
+
+| Layer | What the Engine records or checks | Implementation |
 | --- | --- | --- |
-| Source evidence preservation | Source Package, Raw Artifact, Asset Store target. | Must be committed before interpretation. |
-| Claim / Fact separation | ClaimExtractor and FactPromoter target services. | Prevents raw text, model output, or agent observation from becoming truth directly. |
-| Memory Object | Memory Core truth lifecycle. | Stores meaning around Claims, Facts, sources, Nodes, edges, and time. |
-| Episode Object | Event memory / workflow input. | Needed for incidents, calls, meetings, deployments, tasks, and repeated work. |
-| Memory Detail Object | Recursive detail for steps, commands, checks, exceptions. | Needed before Workflow Trace and Skill Package runtime. |
-| Derivation Ledger | Memory Core / Audit. | Every generated object needs lineage: source, processor, parser, model, actor, policy. |
-| Relationship Edge | Memory Core / graph layer. | Supports, contradicts, supersedes, depends_on, derived_from, part_of, etc. |
-| Bitemporal validity | Truth Lifecycle. | Track when true in the world and when accepted/recorded by the engine. |
-| Confidence and precision | ScoringPolicy target. | Keep confidence separate from specificity/precision. |
-| Security-aware retrieval | Retrieval Coordinator. | Permissions must apply before and during candidate expansion, not only after answer assembly. |
-| Context Package | Governed recall output. | What agents/apps receive instead of loose chunks. |
-| Active Memory Pool | Task working memory. | Shared human-agent task state with observations and pending Claims. |
-| Workflow and Skill promotion | Workflow Trace -> Generalized Workflow -> Procedural Memory -> Skill Package. | Procedure is not a prompt; it needs sources, checks, permissions, exceptions, audit. |
-| Tool/model governance | Tool/Model registry and dispatcher. | Registered tools, schema validation, grants, run records, output validation. |
-| Rebuildability | Source Packages + Derivation Ledger + processor versions. | Derived outputs should be rebuildable when models/indexes change. |
+| Taxonomy | A term key, type, preferred label, definition, aliases and version. “Night crew” resolves to Scheduling in this library. | [Term handling](../../lib/optimal_engine/library/taxonomy.ex) |
+| Ontology | The permitted types at both ends of each relationship. A team can own a process. Reversing that edge changes its meaning and fails validation. | [Relationship rules](../../lib/optimal_engine/library/graph.ex) |
+| Knowledge graph | A particular assertion links two term versions to a revision, section and digest. A retraction preserves the earlier record. | [Graph example](../guides/library-walkthrough.md#record-who-owns-sign-off) |
+| Guardrails | The Engine checks identity, workspace, project permissions and classification. Restricted operations also check the caller’s kind and scope. | [Access checks](../../lib/optimal_engine/library/access.ex) and [transaction checks](../../lib/optimal_engine/library/repository.ex) |
 
-## Reference-System Concepts
+Resolving an alias alone grants no access and creates no fact.
+An authorized user supplies the assertion and its evidence.
+The [data model](../reference/data-model.md#project-library-tables) lists the tables behind each step.
 
-| Reference lesson | Adopted as | Gate |
+## Who changes the instructions?
+
+| Stage | Decision | Code |
 | --- | --- | --- |
-| Source-backed curated knowledge | Source Package, Claim citation checks, wiki/export integrity. | Evidence Intake / Truth Lifecycle |
-| Shared team memory and living briefs | Node briefs, Context Packages, Active Memory Pools. | Governed Recall / Agent Work Loop |
-| CLI/MCP brain access and eval proof | Doctor commands, MCP smoke tests, benchmark harness. | Evaluation And Recovery |
-| Schema/topology packs | Workspace templates, Node Types, project/person/product/operation Nodes. | Topology And Workspace Surface Foundation |
-| Graph + hybrid retrieval + gap analysis | Retrieval Coordinator and Retrieval Package. | Governed Recall |
-| Markdown wiki usability | Page tree, backlinks, broken links, edit locks, revisions, import/export. | Topology And Workspace Surface Foundation |
+| Capture | Save the original playbook and the supervisor’s correction as separate sources. | [Documents](../../lib/optimal_engine/library/documents.ex) |
+| Propose | The caller supplies the intended wording and supporting section. Change Agent records the proposal and prepares the comparison. | [Change Agent](../../lib/optimal_engine/library/change_agent.ex) |
+| Review | A human checks the evidence and approves or rejects that exact proposal. | [Review example](../guides/library-walkthrough.md#review-the-change) |
+| Adopt | A reviewer selects the new revision, checking the previous reference first. | [Reference selection](../../lib/optimal_engine/library/change_agent.ex) · [History](../../lib/optimal_engine/library/history.ex) |
+| Share | A publisher selects what goes to another Engine. The recipient checks the package and records its own history. | [Release handling](../../lib/optimal_engine/library/release.ex) |
 
-## What Is Missing Before Build Starts
+## What still needs a local check?
 
-The architecture is ready enough to start implementation, but the first gate
-must not skip these:
+A checkout can demonstrate behavior with synthetic data.
+Before relying on a deployment, verify the active build, project grants and denied reads, the identities behind connections and the ability to recover after a restart.
+A verified database backup covers only part of the recovery plan.
 
-```text
-workspace-scoped Node identity
-node_types
-node_relationships
-export_records
-projection_revisions
-link_health_records
-source-first intake commit
-quarantine/rejected-source recording
-raw_artifacts / asset_store
-```
-
-If those are skipped, later memory/retrieval/agent work will attach to unstable
-structure.
-
-## Build Readiness
-
-Ready to build:
-
-```text
-Topology And Workspace Surface Foundation
-Evidence Intake
-```
-
-Not ready to build first:
-
-```text
-Full app UI
-Full agent automation
-Skill runtime
-Workflow mining
-Public benchmark claims
-```
-
-Those depend on the first gates.
+For retrieval, test questions from the intended workload with known supporting evidence.
+Record the store, search mode, concurrency, latency, wrong-scope results, missing citations and retries.
+[Published benchmark results](../../benchmarks/RESULTS.md) explain which measurements cover retrieval and which questions remain open.
