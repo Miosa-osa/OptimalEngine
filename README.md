@@ -21,6 +21,11 @@ Optimal Engine keeps the source, tracks decisions separately and lets a reader c
 
 ## Quick start
 
+**Want a prebuilt server?**
+Get the [latest release](https://github.com/Miosa-osa/OptimalEngine/releases/latest) and [verify its signature](docs/guides/versioning-and-releases.md#verify-a-download) before extracting it.
+[Start the downloaded server](docs/guides/versioning-and-releases.md#start-a-downloaded-server) with a temporary store on your machine.
+
+**Working from source?**
 From the root of this checkout, run one complete check with sample data.
 You need the [build tools](GETTING_STARTED.md#build-tools), a free loopback port and a clean shell without production settings.
 

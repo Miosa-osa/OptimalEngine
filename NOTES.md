@@ -243,6 +243,7 @@ Leave the runtime channel unset in the image so the compiled channel survives an
 Use `operation` as the node kind when creating a recurring process.
 A verified backup is a separate storage audit check on a new authenticated store.
 The playbook walkthrough starts with a labeled grant issuer because an operator with broad operation scopes can still lack permission to issue an internal label.
+Verify the server archive with the Desktop public key and boot it once without a channel override to check the compiled default.
 A docs build must include a pre-rendered `index.html` that serves the guide directory without JavaScript.
 Pin review builds to a published commit with `VITE_DOCS_REF`.
 The project library keeps the active revision in `library_documents.reference_id`.

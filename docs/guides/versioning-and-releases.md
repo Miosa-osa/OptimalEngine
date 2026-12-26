@@ -26,7 +26,7 @@ The current tracked contract is application `0.6.0`, API `v1`, contract schema `
 [test/version_test.exs](../../test/version_test.exs) checks that runtime identity matches the contract.
 The runner applies every migration whose version is not yet recorded, but `expected_migration` and the replication gate compare the highest number, so two Engines that both report the same number must have applied the same set.
 A migration number is therefore provisional until its change merges: the change that merges next takes the highest number on main plus one.
-The number lives in one place in `lib/optimal_engine/store/migrations.ex` (the migration's version attribute) and in these pins: `engine-contract.json`, `README.md`, `OPTIONS.md`, this guide, `test/version_test.exs`, `test/api/router_test.exs`, `test/support/conformance_stub_transport.ex`, and `benchmarks/tests/test_truememory_compat.py`.
+The number lives in one place in `lib/optimal_engine/store/migrations.ex` (the migration's version attribute) and in these pins: [the contract](../../engine-contract.json), [the README](../../README.md), [the options reference](../../OPTIONS.md), this guide, `test/version_test.exs`, `test/api/router_test.exs`, `test/support/conformance_stub_transport.ex`, and `benchmarks/tests/test_truememory_compat.py`.
 Git SHA and timestamp are build-time metadata; changing branches does not prove an already running process changed.
 A missing build SHA may be reported as `unknown` and is not an acceptable exact-commit identity for an integration requiring a pin.
 The commit and build time are compiled into the release, so a build that reuses an earlier compilation of that module reports the values from that earlier compile rather than the ones it was given.
@@ -39,31 +39,135 @@ It checks the source root, canonical origin, clean status, pinned commit, and ma
 That preflight does not contact or attest a separately running Engine HTTP service.
 An HTTP consumer must separately compare the service response with its approved build/contract and authenticate the endpoint; this repository does not currently supply a universal remote attestation gate.
 
+## Verify a download
+
+Choose a file from [GitHub Releases](https://github.com/Miosa-osa/OptimalEngine/releases/latest).
+Download `SHA256SUMS` and `SHA256SUMS.sig` from the same release.
+
+| You want to | Choose | What it contains |
+| --- | --- | --- |
+| Run an Engine on an Apple silicon Mac | `optimal-engine-<version>-darwin-arm64.tar.gz` | Server and Erlang runtime |
+| Run an Engine on x86-64 Linux | `optimal-engine-<version>-linux-x64.tar.gz` | Server and Erlang runtime |
+| Connect to an existing Engine | `optimal-<version>-<os>-<arch>.tar.gz` | [CLI and installer](cli.md) |
+| Connect an MCP client | `optimal-engine-mcp-<version>.tar.gz` | [MCP server](cli.md) and runtime dependencies |
+
+Use the [release verification key](../../deploy/keys/optimal-engine-release.pub.pem) from a checkout you trust.
+This is the public Ed25519 key used by MIOSA Desktop.
+Keep the trusted key separate from the downloads.
+The signature authenticates the list of checksums.
+The checksum for the exact filename verifies the bytes on disk.
+
+Run this example from the repository root with OpenSSL 3 and `shasum`.
+Set `downloads` and `archive` to the directory and filename you chose.
+A missing file, a duplicate entry or a mismatch stops the check.
+
+```bash
+(
+  set -eu
+  key="$PWD/deploy/keys/optimal-engine-release.pub.pem"
+  downloads="$HOME/Downloads"
+  archive=optimal-engine-0.6.0-linux-x64.tar.gz
+  cd "$downloads"
+  openssl pkeyutl -verify -pubin -inkey "$key" -rawin \
+    -in SHA256SUMS -sigfile SHA256SUMS.sig
+  expected=$(awk -v f="$archive" '$2 == f { n++; print $1 } END { if (n != 1) exit 1 }' SHA256SUMS)
+  printf '%s  %s\n' "$expected" "$archive" | shasum -a 256 -c -
+)
+```
+
+## Start a downloaded server
+
+Extract the verified server archive into an empty directory and open a terminal there.
+For a disposable test, use a free loopback port and new keys.
+This example uses port `4217`, turns on authentication and writes to a new temporary directory.
+The operator key can administer the test Engine.
+Keep these credentials in this shell and use only sample data.
+
+```bash
+umask 077
+demo_root=$(mktemp -d)
+export OPTIMAL_ENGINE_ROOT="${demo_root:?}/files"
+export OPTIMAL_ENGINE_DB="$demo_root/state/index.db"
+export OPTIMAL_ENGINE_CACHE="$demo_root/cache"
+mkdir -p "$OPTIMAL_ENGINE_ROOT" "$demo_root/state"
+export OPTIMAL_API_INTERFACE=127.0.0.1 OPTIMAL_API_PORT=4217
+export OPTIMAL_ENGINE_URL="http://127.0.0.1:$OPTIMAL_API_PORT"
+export OPTIMAL_API_ENABLED=true OPTIMAL_AUTH_REQUIRED=true
+export RELEASE_DISTRIBUTION=none
+export CONNECTOR_KEY="$(openssl rand -hex 32)"
+export OPTIMAL_AUTHORITY_KEY="$(openssl rand -hex 32)"
+export OPTIMAL_BACKUP_KEY="$(openssl rand -hex 32)"
+export OPTIMAL_BOOTSTRAP_KEY="oe_$(openssl rand -hex 12)_$(openssl rand -hex 32)"
+export OPTIMAL_BOOTSTRAP_SCOPES='*'
+export OPTIMAL_ENGINE_API_KEY="$OPTIMAL_BOOTSTRAP_KEY"
+optimal-engine/start-engine > "$demo_root/server.log" 2>&1 &
+server_pid=$!
+```
+
+Give it a moment to start.
+From the same terminal, run the [installed conformance check](#conformance-as-a-release-gate).
+If it cannot connect, inspect `$demo_root/server.log` and check that the port was free.
+Stop this test process before closing the shell.
+
+```bash
+kill "$server_pid"
+wait "$server_pid"
+```
+
+The test directory stays on disk.
+Dispose of it once you have finished reviewing the run.
+For a persistent installation, keep the keys in a secret manager, restrict access and follow the [backup and restore procedure](installation-and-deployment.md#backup-and-restore).
+
 ## Release channels
 
-A running Engine reports which release stream it serves in `release_channel`.
+The Engine reports its channel in `GET /api/version` under `engine.release_channel`.
+Use the commit SHA and build time to identify the exact artifact.
 
-| Channel | Meaning |
+| Channel | Intended use |
 | --- | --- |
-| `dev` | The default. An unversioned build, a checkout, or a local run. |
-| `stable` | A released version an operator expects to keep running. |
-| `beta` | A candidate version under observation before it reaches `stable`. |
-| `pinned` | A version held deliberately, usually for a single tenant or a compatibility reason. |
+| `dev` | Local builds and development runs |
+| `beta` | Candidates under observation |
+| `stable` | Published builds for ongoing use |
+| `pinned` | A version held for a particular installation |
 
-Set `OPTIMAL_RELEASE_CHANNEL` to `dev`, `stable`, `beta`, or `pinned`.
-The runtime rejects any other value at boot instead of starting with a typo, and an absent value means `dev`.
-The channel is deployment state, not build state: one image can serve different channels, so it is read when a request asks for the identity rather than baked into the artifact.
-An update controller compares the reported channel with the one it intended to run.
-The Engine image records the channel as its `OPTIMAL_RELEASE_CHANNEL` default, which the `deploy/Dockerfile.engine` build takes from the `OPTIMAL_RELEASE_CHANNEL` build argument.
+The [version module](../../lib/optimal_engine/version.ex) records the build channel at compilation.
+If the build has no channel, it defaults to `dev`.
+A packaged server or Docker image started without `OPTIMAL_RELEASE_CHANNEL` retains that compiled choice.
+For example, a `beta` build reports `beta` after a restart.
+
+An explicit `OPTIMAL_RELEASE_CHANNEL` at startup overrides the channel for that run.
+The [runtime configuration](../../config/runtime.exs) rejects an empty or unknown value.
+Setting a different channel leaves the commit, build time and database migration unchanged.
 
 ## Conformance as a release gate
 
-`mix optimal.conformance --url <engine url> --key <key>` checks a live Engine against this contract and its operating surface, and prints a JSON report with pass, fail, or skip and the evidence per check.
-It covers the release contract, enforced authentication, workspace-scoped keys, a decision and the evidence chain, every store family the Engine lists, the size gauges and profiles, a use-case preset applied and removed, the pre-send draft check, analysis reports and the job queue, replication status, the viability report, and the operating routes.
-It exits non-zero on any failure.
-A release candidate earns promotion to a channel only when a run against a fresh Engine passes.
-When `scripts/store_reality_proof.exs` is present the run also executes it as a separate process against a disposable store under the system temp directory, and reports its per-store verdict as one more check; `--no-store-proof` leaves it out.
-That proof answers for the code in the checkout, while the other checks answer for the Engine the caller named.
+Use a fresh, disposable Engine.
+The checks create workspaces, credentials and sample records.
+Set `OPTIMAL_ENGINE_URL` and `OPTIMAL_ENGINE_API_KEY` in the test environment.
+The key must be able to create and administer the test workspaces.
+
+From the matching source checkout, run
+
+```bash
+mix optimal.conformance --url "$OPTIMAL_ENGINE_URL" --json report.json
+```
+
+From an extracted server archive, run
+
+```bash
+optimal-engine/bin/optimal maintenance conformance --url "$OPTIMAL_ENGINE_URL" --json report.json
+```
+
+Read the console summary and inspect `report.json` for the evidence for each result.
+The command exits nonzero if it cannot reach the Engine or a check fails.
+Review each skipped check before promotion.
+
+The checks exercise authentication and workspace keys, decisions and their evidence, store health, analysis jobs, replication and operating routes.
+When `scripts/store_reality_proof.exs` is present, the runner also starts a separate process against a temporary store.
+That extra check tests the source checkout and is absent from a standalone release.
+The documentation check `docs.api_reference` is listed as skipped when no checkout is present.
+Check the route reference separately in the matching source tree.
+Use the [quickstart](quickstart.md#optional-conformance-checks) for the equivalent Docker command.
 
 ## Version policy
 
@@ -203,7 +307,7 @@ The Store logs how long each migration took (`[Migrations] Applied <nnn> in <n> 
 A backfill that may run long on a large store belongs in a resumable job (`OptimalEngine.Jobs`), not in a migration.
 Inside a transaction SQLite refuses `VACUUM`, `ATTACH` and `DETACH` and ignores some pragmas without an error (`PRAGMA foreign_keys = OFF` is a silent no-op), so no migration may use them; a test checks every statement.
 
-The PostgreSQL store derives its schema from the same migrations (`docs/guides/postgres-provider.md`).
+The [PostgreSQL store](postgres-provider.md) derives its schema from the same migrations.
 Until a PostgreSQL store is deployed, its baseline is the newest migration and a migration needs nothing for PostgreSQL.
 The release that deploys the first PostgreSQL store sets `@frozen_baseline` in `OptimalEngine.Store.Postgres.Steps` to its newest migration version and is never changed after.
 From then on a migration that moves or changes data needs a declared PostgreSQL step, and CI fails without one (`test/store/postgres/steps_test.exs`).

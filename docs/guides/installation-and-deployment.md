@@ -74,7 +74,7 @@ No external service is needed.
 | `OPTIMAL_KNOWLEDGE_BACKEND` | `ets`; `scripts/run-engine.sh` defaults it to `rocksdb` | Triple-store mirror backend |
 | `OPTIMAL_KNOWLEDGE_ROCKSDB_PATH` | `.optimal/knowledge-rocksdb` | Where RocksDB keeps the mirror; put it on the data volume |
 | `OPTIMAL_SIZE_PROFILE` | `business` | Tuning for the machine ([Sizes and presets](sizing-and-presets.md)) |
-| `OPTIMAL_RELEASE_CHANNEL` | unset (`dev` in the image) | Reported by `GET /api/version` |
+| `OPTIMAL_RELEASE_CHANNEL` | Build channel, or `dev` for an unconfigured build | An explicit value at boot overrides the [build channel](versioning-and-releases.md#release-channels). |
 
 The full table, with every other variable, is in [OPTIONS.md](../../OPTIONS.md#storage-and-providers).
 
