@@ -30,7 +30,8 @@ defmodule OptimalEngine.Wiki.Store do
     end
   end
 
-  defp write_page(txn, page) do
+  @doc "Stage a page in a bulk import. Notify readers only after the outer transaction commits."
+  def write_page(txn, page) do
     sql = """
     INSERT INTO wiki_pages (tenant_id, workspace_id, slug, audience, version, frontmatter, body, last_curated, curated_by)
     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, datetime('now')), ?9)
@@ -90,7 +91,8 @@ defmodule OptimalEngine.Wiki.Store do
     end
   end
 
-  defp notify_surfacer(%Page{} = page) do
+  @doc false
+  def notify_surfacer(%Page{} = page) do
     workspace_id = Map.get(page, :workspace_id) || OptimalEngine.Workspace.default_id()
     body_preview = page.body |> to_string() |> String.slice(0, 500)
 

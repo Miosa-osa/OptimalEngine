@@ -14,6 +14,7 @@ full arguments.
 | `mix optimal.topology` | Inspect workspace topology: Nodes, Node Types, members, and skills. |
 | `mix optimal.init` | Older/simple initialization helper. Prefer `optimal.initiate` or `optimal.setup` for new workspaces. |
 | `mix optimal.bootstrap` | Compile/migrate/seed convenience path for local demos and smoke checks. |
+| `mix optimal.seed` | Append the demo dataset to one workspace, including chunk classifications and a wiki page. |
 
 Examples:
 
@@ -24,6 +25,27 @@ mix optimal.setup my-workspace --node project:launch:"Launch"
 mix optimal.topology --workspace default:my-workspace
 mix optimal.topology approve <request-id> --workspace default:regulated-workspace --apply
 ```
+
+### Import files into one workspace
+
+Create the workspace with `optimal.setup` first if you need organization ownership, members and permissions.
+Use the existing tenant and workspace IDs when importing its files.
+
+```bash
+mix optimal.ingest_workspace ./sample-workspace --tenant default --workspace default:my-workspace
+mix optimal.topology --workspace default:my-workspace
+```
+
+The importer reads the folder before writing and commits the nodes, signals, entity links, events and wiki pages together.
+The same file in another tenant or workspace gets its own record.
+Reimporting a path updates the scoped record and preserves a matching legacy ID.
+Running `make bootstrap` again refreshes sample files without clearing other folders.
+
+Use `--reset` only to replace the selected command's data in the entire target workspace.
+For `optimal.ingest_workspace` this includes previously imported signals from other folders in that workspace.
+For `optimal.seed` this includes demo signals and their derived rows.
+Prefer a dedicated workspace for demos.
+If a tenant other than `default` omits `--workspace`, both commands use `<tenant>:default`.
 
 ## Source Intake And Signal Pipeline
 
