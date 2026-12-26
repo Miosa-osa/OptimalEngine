@@ -1,194 +1,118 @@
 # Workspace Architecture
 
-The workspace layer owns the shape of a person, team, or company's operating
-world. It is not a folder convention. Folders are projections of workspace state.
+A warehouse has two teams called Dispatch.
+One handles deliveries and the other handles returns.
+A label tells people what to look for.
+The workspace and node IDs tell the Engine which records to open.
 
 ## Hierarchy
 
-```text
-Tenant / Organization
-  -> Workspace
-    -> Node graph
-      -> Node
-        -> sources, signals, claims, facts, memories, workflows, skills
-```
-
-Projects are optional Nodes inside a Workspace. They are not peers of
-Workspace, and a workspace does not need Project Nodes if the user's world is
-better organized around operations, products, people, customers, rhythm, or
-domains.
+The authenticated key supplies the tenant.
+The Engine looks up the organization that owns the requested workspace and verifies it belongs to the same tenant.
+Workspaces contain nodes, including ongoing operations and time-limited projects.
 
 ```text
-Workspace
-  -> Entity / Company Node
-  -> Team / Department Node
-  -> Person Node
-  -> Product Node
-  -> Operational Node
-  -> Project Node, when there is a bounded initiative
-  -> Context Node
-  -> Learning Node
+Tenant · default
+  └─ Organization
+       ├─ Workspace · default:field
+       │    └─ Node · dispatch (operation)
+       │         └─ Project library · dispatch
+       │              ├─ Private history per owner
+       │              └─ Team history
+       └─ Workspace · default:returns
+            └─ Node · dispatch (operation)
 ```
 
-Use a Project Node for bounded work with scope, timeline, deliverables,
-milestones, blockers, and review cadence. Use another Node type for ongoing
-structure or context:
-
-| Real-world thing | Typical Node type |
-| --- | --- |
-| Company, client, vendor, partner | `entity` |
-| Department or team | `department` / `team` |
-| Launch, implementation, migration, campaign | `project` |
-| Recurring process or cadence | `operation` |
-| Product, platform, service, offer | `product` |
-| Person, agent, stakeholder | `person` |
-| Research, reference, wiki area | `learning` / `context` |
-
-For the recommended folder projection, see
-[`../guides/workspace-filesystem.md`](../guides/workspace-filesystem.md).
-
-For scope switching rules, see
-[`../guides/scope-switching.md`](../guides/scope-switching.md).
-
-For canonical naming and aliases, see
-[`../guides/naming-and-aliases.md`](../guides/naming-and-aliases.md).
+These nodes can share a slug and have different owners, instructions and access lists.
+Always use the full workspace ID and the node ID returned by the server.
+The [library walkthrough](../guides/library-walkthrough.md#bind-a-project-and-grant-access) creates the field operation and demonstrates what a user can do before and after a project grant.
 
 ## Core Objects
 
-| Object | Meaning | Owned by |
+| Object | What it identifies | Example |
 | --- | --- | --- |
-| Tenant / Organization | Governance and account boundary. | Workspace / Topology |
-| Workspace | Bounded operating area with members, nodes, policies, and projections. | Workspace / Topology |
-| Node | Governed unit of context, purpose, relationships, state, and activity. | Workspace / Topology |
-| Node Type | Type of node such as project, person, product, operational, context, learning, entity, team, department. | Workspace / Topology |
-| Node Relationship | Typed relationship between nodes. | Workspace / Topology |
-| Node Member | Human, agent, service account, or team with access/role in a node. | Workspace / Topology |
-| Routing Rule | Rule or hint for placing new Signals into nodes and partitions. | Workspace / Topology |
-| Alias | Scoped user-facing name for a canonical object. | Workspace / Topology |
+| Tenant | The outer access boundary for the authenticated identity | `default` in the local example |
+| Organization | A business identity that groups workspaces within the tenant | The warehouse operator |
+| Workspace | An operating area with its own node graph and access rules | `default:field` |
+| Node | A unit of work or context | The Dispatch desk |
+| Kind | A value accepted by the node API | `operation` |
+| Node type | A separate workspace record, linked by `node_type_id` when supplied | A workspace-specific type for a delivery desk |
+| Parent | A node higher in the same workspace hierarchy | The shipping department |
+| Relationship | A typed connection between nodes | A project depends on another project |
+| Project binding | Connection between a library project and an active node with the same slug | `dispatch` |
+
+For `POST /api/nodes`, choose a [supported kind](../../lib/optimal_engine/topology/node.ex).
+A display label, department name or [workspace type](../../lib/optimal_engine/topology/node_type.ex) can be more specific than the API kind.
+
+| Work to represent | Example `kind` |
+| --- | --- |
+| Launch a returns portal | `project` |
+| Sign off deliveries every night | `operation` |
+| Operate the portal after launch | `product` |
+| Track a customer or a partner organization | `entity` |
+| Track a department, team or individual | `department`, `team` or `person` |
+| Keep reference material | `context` or `learning` |
+| Group responsibilities such as finance | `domain` |
+
+A workspace can have any combination of these nodes.
+A library can bind to a `project`, `domain`, `context`, `product`, `operation` or `learning` node.
+The [binding check](../../lib/optimal_engine/library/repository.ex) verifies the tenant, workspace, ID, slug and active state.
+A binding preserves the kind and gives the project a place to store documents.
+A grant controls who can work with them.
 
 ## Node Lifecycle
 
-```text
-draft
-  -> active
-  -> paused
-  -> blocked
-  -> completed
-  -> archived
-  -> retired
-```
-
-Every transition should record actor, reason, valid time, transaction time,
-policy version, and audit event.
+The node model separates `status` from `lifecycle_state`.
+For library binding, both must be `active`.
+When attaching a child, use a parent in the same tenant and workspace.
+The [node writer](../../lib/optimal_engine/topology/node.ex) checks the parent and rejects cycles.
+If the node is unavailable, check the current workspace and node state before creating anything.
 
 ## Node Anatomy
 
-Every Node has the same universal sections, even when some are empty:
-
-```text
-identity
-relationships
-state
-focus
-context
-decisions
-tracking
-meta
-```
-
-| Section | Contains |
-| --- | --- |
-| Identity | name, type, purpose, owner, lifecycle state |
-| Relationships | parent, children, dependencies, collaborators, people, systems |
-| State | health, progress, metrics, blockers, risks |
-| Focus | current priorities, active work, review items |
-| Context | source packages, signals, memory objects, documents, notes |
-| Decisions | pending decisions, accepted Facts, contradictions, supersessions |
-| Tracking | progress logs, milestones, workflow traces, review records |
-| Meta | retention policy, access policy, timestamps, custom metadata |
+The [node design](NODE-ONTOLOGY.md) describes useful sections for a workspace view.
+For Dispatch, the identity includes its owner and purpose.
+Relationships show the teams Dispatch works with.
+Current instructions link to a reviewed revision.
+A reader can follow an earlier citation to see the wording in effect when a decision was made.
 
 ## Storage
 
-Minimum topology tables:
-
-```text
-tenants / organizations
-workspaces
-nodes
-node_types
-node_aliases
-node_relationships
-node_members
-routing_rules
-topology_change_requests
-```
-
-The current implementation uses SQLite as the default runtime store, inside one
-Engine instance that holds every store.
-Postgres is an optional provider for scale: the whole canonical store of an `OPTIMAL_STORE=postgres` Engine.
-The layer model does not change when the physical database changes.
+Topology uses `organizations`, `workspaces`, `nodes`, `node_types` and `node_relationships`.
+A library stores its binding in `library_spaces` and its history in [separate tables](../reference/data-model.md#project-library-tables).
+The [filesystem layout](../guides/workspace-filesystem.md) gives people a way to browse the workspace.
+A directory name alone conveys no grant.
 
 ## Write Rules
 
-```text
-Workspace / Topology may create or update workspace structure.
-Routing may read topology to place Signals.
-Memory Core may link knowledge to Nodes.
-Retrieval may scope recall by Nodes.
-Export may render Node folders and pages.
-No layer should invent durable Nodes without the topology layer.
-```
+1. Confirm the Engine identity, authenticated caller and full workspace ID.
+2. Resolve the node ID in that workspace.
+   If several objects match a label, ask the caller which one they mean.
+3. For library work, verify the project grant, visibility and binding.
+   A private space also checks the owner.
+4. Use the intended API operation and save the returned identifiers.
+   Retry the same library request with the same request ID.
+   Recheck the latest state before changing the action.
 
 ## Scope Switching
 
-Scope moves from broad to narrow:
-
-```text
-Organization
-  -> Workspace
-      -> Node
-          -> Active Memory Pool
-```
-
-Switch organization when governance, ownership, credentials, tenant, or policy
-changes. Switch workspace when the operating area, node graph, rhythm, routing,
-or retrieval boundary changes. Switch Node when the focus changes inside a
-workspace. Open an Active Memory Pool when a bounded task starts.
-
-Each switch changes the authorization envelope, visible objects, routing rules,
-retrieval search space, tool grants, export paths, and audit scope.
+Moving from deliveries to returns changes the workspace, even though each team calls itself Dispatch.
+Select the new workspace and resolve the node and project grant again.
+Keep earlier citations attached to their original workspace.
+The [scope guide](../guides/scope-switching.md) covers changes of tenant, organization, workspace and task.
 
 ## Naming And Aliases
 
-Workspaces can use different language for the same canonical object type.
-
-```text
-node_type: project
-display_label: Campaign
-display_name: Product Announcement
-aliases:
-  - launch
-  - announcement push
-```
-
-Aliases are scoped to organization, workspace, or Node. Stable IDs do not
-change. Display names and aliases can change. If a loose name resolves to more
-than one active object in the current scope, the engine should ask for
-clarification before writing durable state.
+Use a human name for display and a stable ID for writes.
+Within a library, a term can have a preferred name and several aliases.
+Changing the label leaves older evidence attached to its original term version.
+See [naming and aliases](../guides/naming-and-aliases.md#project-library-names).
 
 ## Human And Agent Setup
 
-Humans can create workspaces and nodes through CLI, API, app UI, or markdown
-import. Agents can propose topology, but durable topology changes should flow
-through review:
+An operator can grant project access to a registered principal.
+A human with the required grants can bind the library and review proposed changes.
+An agent can prepare an edit with supporting evidence within its permissions.
+The reviewer decides whether to approve it and when to select it for readers.
 
-```text
-agent proposes node or relationship
-  -> topology_change_request
-  -> human/policy review
-  -> accepted topology version
-  -> route/context/export invalidation
-```
-
-This keeps the system customizable without letting agents silently rewrite the
-workspace.
+[Check the access rules](../guides/governed-library.md#set-up-a-project) · [Run the example](../guides/library-walkthrough.md) · [Inspect the tests](../../test/api/library_test.exs)

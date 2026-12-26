@@ -44,19 +44,16 @@ The same word in another project can have a different meaning.
 
 ## Projects Are Optional Nodes
 
-A project is a Node with `node_type = project`, but not every workspace needs
-Project Nodes. Project is the right type when the thing has bounded work:
-scope, timeline, deliverables, milestones, blockers, and review cadence.
-
-If the thing is ongoing, structural, or reference-oriented, use another Node
-type:
+For work with a clear end, such as a campaign or migration, use `kind: "project"`.
+For ongoing work, choose a [kind the node API supports](../architecture/WORKSPACE.md#core-objects).
+A library binding keeps the node’s original kind.
 
 | User language | Usually model as |
 | --- | --- |
 | Launch, implementation, migration, campaign | Project Node |
-| Hiring, onboarding, publishing, finance review | Operational Node |
+| Hiring, onboarding, publishing, finance review | Operation node (`operation`) |
 | Product, platform, service, offer | Product Node |
-| Client, vendor, partner, account | Entity/Customer Node |
+| Client, vendor, partner, account | Entity node (`entity`) |
 | Person, agent, stakeholder | Person Node |
 | Research, knowledge base, market notes | Learning/Context Node |
 
@@ -81,7 +78,7 @@ The engine should not create different core object types for every label. It
 should store the canonical type plus the user's label.
 
 ```text
-node_type: project
+kind: project
 display_label: Initiative
 display_name: Q3 Partner Launch
 aliases:

@@ -1,85 +1,47 @@
 # Engine Structure
 
-This page defines the high-level structure of Optimal Engine.
+A workspace holds the sources a team works from.
+The Engine can find a note immediately, preserve the decision that followed it and show an agent which instructions now apply.
 
-The purpose is to make the system easy to reason about:
-
-```text
-Who owns the workspace shape?
-Where does data enter?
-Where is truth stored?
-Which stores are canonical vs rebuildable?
-How do humans and agents use the same state?
-Which surfaces display the state?
-```
+- [Run the local example](../../GETTING_STARTED.md) to verify a citation.
+- [Follow an edit through review](../guides/library-walkthrough.md) to check what changes and what stays available.
+- [Inspect the implementation map](ARCHITECTURE-COVERAGE-MATRIX.md) to find the responsible modules and tests.
 
 ## Product Definition
 
-Optimal Engine is a self-hosted second brain and operating engine for human and
-AI workspaces.
-
-It lets a person, team, or company:
-
-- define their work structure;
-- preserve source evidence;
-- classify noisy input;
-- extract Claims;
-- promote reviewed Facts;
-- build source-backed Memory Objects;
-- retrieve governed Context Packages;
-- operate with agents and tools;
-- learn workflows;
-- project state into markdown, wiki, app, API, and reports.
+Optimal Engine provides self-hosted memory for people, applications and agents.
+The diagrams below describe how the parts fit together.
+Use the [running build’s capabilities](../guides/versioning-and-releases.md) to check which interfaces it offers.
 
 ## Hierarchy
 
-The hierarchy is:
+The authenticated tenant is the outer access boundary.
+An organization groups workspaces inside that tenant.
+A workspace contains a graph of nodes for the people, projects and activities it tracks.
 
-```text
-Tenant / Organization
-  -> Workspace
-    -> Node graph
-      -> Node
-        -> attached sources, signals, claims, facts, memories, workflows, skills
+```mermaid
+flowchart TD
+  tenant[Tenant] --> org[Organization]
+  org --> ws[Workspace]
+  ws --> note[Source]
+  note --> signal[Searchable signal]
+  note --> claim[Claim for review]
+  claim -->|Accepted| fact[Fact with evidence]
+  ws --> node[Operation node]
+  node -->|Bind by slug and ID| library[Dispatch project]
+  library --> own[Private history per owner]
+  library --> team[Shared team history]
 ```
 
-Definitions:
+Search, claim review and document review answer different questions.
+Finding a source tells you what someone said.
+A fact records what a reviewer or policy accepted.
+Adopting a document revision tells the next reader which instructions to use.
 
-| Object | Meaning |
-| --- | --- |
-| Tenant / Organization | Governance boundary for one person, team, or company. |
-| Workspace | A bounded operating area with its own nodes, policies, members, sources, and projections. |
-| Node | A governed unit of context, purpose, relationships, state, and activity. |
-| Node Type | The kind of Node: project, person, product, operational, context, learning, entity, team, department, etc. |
-| Node Relationship | Typed relationship between Nodes: parent/child, depends_on, blocks, owns, supports, participates_in, references. |
-| Alias | Scoped user-facing name that resolves to a stable canonical object. |
-
-Projects are Nodes inside a Workspace:
-
-```text
-Workspace
-  -> Project Node
-  -> Person Node
-  -> Product Node
-  -> Operational Node
-  -> Context Node
-  -> Learning Node
-```
-
-A folder may represent a Node, but a folder is only a projection. The Node is
-the governed topology object.
-
-Users can call the same canonical type different things. A Project Node may be
-called an initiative, campaign, engagement, deal, case, program, or account in
-one workspace. The engine should preserve those words as aliases/display labels
-while routing durable writes through stable IDs.
-
-For the concrete filesystem projection, scope switching rules, and naming
-discipline, see:
-
-- [`../guides/workspace-filesystem.md`](../guides/workspace-filesystem.md)
-- [`../guides/scope-switching.md`](../guides/scope-switching.md)
-- [`../guides/naming-and-aliases.md`](../guides/naming-and-aliases.md)
+A project library binds to an active node without changing its kind.
+In the [dispatch example](WORKSPACE.md#hierarchy), the node remains an `operation`.
+The library checks project access separately for the caller.
+Use [stable names](../guides/naming-and-aliases.md) and the [scope guide](../guides/scope-switching.md) to resolve ambiguous labels.
 
 ## Layer Stack
 
@@ -105,6 +67,7 @@ User / Agent / App / Connector
 | Workspace / Topology | workspaces, nodes, node types, relationships, members, routing rules, pending topology changes | Claims, Facts, model outputs |
 | Source Intake | raw evidence preservation, source package creation, hashes, source metadata | truth decisions |
 | Signal Pipeline | classification, parsing, modalities, compatibility search rows | accepted knowledge |
+| Project libraries | project bindings, document history, Change Agent proposals, reviewed revisions, terms, assertions and releases | workspace structure or another Engine’s access rules |
 | Memory Core | Claims, Facts, Memory Objects, evidence edges, lineage, temporal validity, supersession | UI layout, raw tool execution |
 | Retrieval / Context | query planning, authorization envelope, Context Package assembly, stale package refresh | source preservation or truth promotion |
 | Active Memory Pools | task-scoped working memory, loaded context, observations, pending Claims from work | permanent workspace topology |
@@ -115,7 +78,7 @@ User / Agent / App / Connector
 
 ## Data Lifecycle
 
-The normal knowledge lifecycle is:
+A claim can reach an agent through the following steps when review accepts it.
 
 ```text
 Input
@@ -266,20 +229,10 @@ This lets agents improve the workspace without bypassing human or policy review.
 
 ## What Good Looks Like
 
-A well-structured Optimal Engine workspace has:
+A reader can trace an answer to the original section, see who approved a change and check which version is in effect.
+A second caller can only follow that link if they have the relevant grants.
+An operator can identify which records to restore and which indexes to rebuild.
 
-- clear tenant/organization boundary;
-- one or more workspaces;
-- Nodes for meaningful operating areas;
-- typed Node relationships;
-- preserved raw sources;
-- Claims separated from Facts;
-- source-backed Memory Objects;
-- Context Packages for agents;
-- Active Memory Pools for tasks;
-- registered tools/connectors;
-- workflow traces and draft Skill Packages;
-- markdown/wiki/app/API projections generated from engine state;
-- live health/storage audits and separately isolated fixture verification.
-
-Use the [disposable fixture recipe](../guides/installation-and-deployment.md#isolated-fixture-verification) for `mix optimal.reality_check`; it writes records and is not a routine live-store check.
+[Compare the stores](STORAGE-AND-PROJECTION-MAP.md) and [rehearse a restore](../guides/installation-and-deployment.md#backup-and-restore) on an isolated copy.
+The [disposable fixture recipe](../guides/installation-and-deployment.md#isolated-fixture-verification) writes test records.
+Keep those tests away from live workspaces.

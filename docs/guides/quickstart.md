@@ -190,6 +190,10 @@ apps/cli/optimal status
 Compare `engine.git_sha` and `engine.capabilities` with the checkout you intend to use.
 The client version alone describes the executable on your machine.
 
+If `status` reports `embedder_unreachable`, the Engine cannot reach its embedding service.
+The lexical search and citation check above work without a model.
+Check the [embedding settings](../../OPTIONS.md#text-embeddings) before testing semantic search.
+
 ## Verify a backup
 
 A fresh Engine can pass `status` while `GET /api/stores/audit` returns HTTP 503.
@@ -225,7 +229,10 @@ docker exec -e OPTIMAL_ENGINE_API_KEY -e RELEASE_DISTRIBUTION=none optimal-engin
   /app/bin/optimal maintenance conformance --url http://127.0.0.1:4200
 ```
 
-The suite returns a JSON report with a verdict and evidence for each check.
+Both commands print a JSON report alongside a human-readable summary.
+For a file that a script can parse, add `--json report.json` to the checkout command.
+In Docker, append `--json /tmp/report.json` to the maintenance command and run `docker cp optimal-engine:/tmp/report.json ./report.json` after it finishes.
+Use a fresh path, keep the report private and check the command’s exit status as well as `summary.ok`.
 It checks the release contract, that authentication is enforced, that a workspace-scoped key cannot read another workspace, a decision and the evidence chain, every store family, the size gauges, a use-case preset, the pre-send draft check, analysis reports and the job queue, replication status, the viability report, and the operating routes.
 It creates its own workspaces and key, archives those workspaces, revokes the key and exits non-zero on failure.
 The checkout also checks the repository’s API reference and runs a separate proof against a disposable store.

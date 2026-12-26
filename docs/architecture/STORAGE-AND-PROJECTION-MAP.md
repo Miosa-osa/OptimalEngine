@@ -91,16 +91,24 @@ projection. The question is not "where can I put this fastest?" The question is
 The hierarchy stays the same for a single person and for an organization:
 
 ```text
-Tenant / Organization
-  -> Workspace
-    -> Node graph
-      -> Sources, Signals, Claims, Facts, Memories, Workflows, Skills
+Tenant
+  -> Organization
+    -> Workspace
+      -> Nodes, relationships and workspace records
+      -> Project library bound to an eligible node
+        -> Private space for a principal, or team space for authorized members
 ```
 
-In a team or enterprise deployment, every durable row should carry or inherit:
+The API key supplies the tenant.
+The registered workspace identifies its organization.
+For project libraries, the Engine checks access to the project in that workspace and separates each private owner from the team.
+See [library spaces, history and indexes](../reference/data-model.md#project-library-tables) for the records involved.
+
+Durable records should carry or inherit the relevant fields below.
 
 ```text
 tenant_id
+organization_id
 workspace_id
 node_id / scope where applicable
 security_labels
@@ -133,6 +141,7 @@ The storage substrate does not decide meaning. Domain layers do.
 | Domain layer | Owns durable lifecycle for | Writes |
 | --- | --- | --- |
 | Workspace / Topology | organizations, tenants, workspaces, nodes, node types, node aliases, node relationships, memberships, routing rules | topology tables and topology change requests |
+| Project libraries | project scope, revisions, proposed changes, decisions, terms, facts and approved transfers | `library_spaces` and its [related tables](../reference/data-model.md#project-library-tables) |
 | Source Intake | preserved input, source package creation, raw artifact capture | `source_packages`, raw artifact records |
 | Signal Pipeline | signal classification, multimodal parsing, compatibility search rows | signal metadata, contexts, chunks, classification records |
 | Memory Core | claims, facts, memory objects, evidence edges, derivation ledger, temporal state | memory core tables |

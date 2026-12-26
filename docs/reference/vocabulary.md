@@ -4,9 +4,12 @@ Use product terms consistently.
 
 | Term | Meaning |
 | --- | --- |
-| Tenant / Organization | Governance boundary for one person, team, or company. |
+| Tenant | Outer access boundary derived from the authenticated identity. |
+| Organization | Business identity that groups workspaces within a tenant. |
 | Workspace | Bounded operating area inside an organization. |
 | Node | Governed unit of context, purpose, relationships, state, and activity. |
+| Project node | A unit of work with a specific end, such as an implementation. |
+| Project library | A collection of documents and evidence bound to an eligible workspace node. Access requires a project grant. |
 | Source Package | Preserved raw input with metadata, hash, scope, and policy. |
 | Signal | Classified interpretation of source material. |
 | Claim | Unaccepted assertion extracted from a source or observation. |
@@ -28,6 +31,24 @@ Use product terms consistently.
 | Display Label | User or domain wording for a canonical type, such as calling a Project Node an initiative, campaign, deal, or case. |
 | Stable ID | Machine-readable identity that survives renames and alias changes. |
 
+## Project library vocabulary
+
+In the [night shift playbook](../guides/library-walkthrough.md), Scheduling takes over the last delivery from Dispatch.
+
+| Term | Meaning in the example |
+| --- | --- |
+| Master | The first, preserved revision of the playbook. |
+| Evidence | A specific section of the supervisor’s correction that explains the edit. |
+| Change Agent | Records the submitted change, its reason, evidence and diff for a reviewer. |
+| Approval | Accepts the proposal and creates a revision. |
+| Reference | The revision selected for readers. It changes separately from approval. |
+| Taxonomy | The preferred term “Scheduling”, its definition and the alias “Night crew”. |
+| Ontology | The rule that a team can own a process. |
+| Knowledge graph | The assertion that Scheduling owns delivery sign-off, linked to the exact section and term versions. |
+| Release | An authorized copy prepared for a named destination. The receiver has its own history. |
+
+[Look up the records](data-model.md#project-library-tables) · [See the access checks](../guides/governed-library.md#set-up-a-project)
+
 ## Domain Translation
 
 Different users may prefer different surface words:
@@ -47,10 +68,12 @@ the canonical terms above.
 ## Naming Rules
 
 ```text
-Organization owns governance.
+Tenant sets the access boundary.
+Organization groups workspaces.
 Workspace owns an operating context.
 Node owns a unit of context/activity inside a workspace.
-Project is a Node type.
+Project is a node kind.
+A library project can also use another eligible kind.
 Folder is a projection of a Node.
 ```
 
@@ -65,8 +88,8 @@ Different users can use different labels:
 | account | Customer/account Node, or Project Node when the workspace defines accounts as project-like. |
 | area | Workspace or Node depending on whether it has its own node graph and policy boundary. |
 
-The engine should preserve the user's word as an alias or display label while
-linking it to a stable canonical object.
+These are examples of business language.
+Use the [supported node kinds](../architecture/WORKSPACE.md#core-objects) in API calls and keep display labels separate from identifiers.
 
 ## Terms To Keep Separate
 

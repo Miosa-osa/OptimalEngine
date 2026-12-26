@@ -241,6 +241,8 @@ A verified backup is a separate storage audit check on a new authenticated store
 The playbook walkthrough starts with a labeled grant issuer because an operator with broad operation scopes can still lack permission to issue an internal label.
 A docs build must include a pre-rendered `index.html` that serves the guide directory without JavaScript.
 Pin review builds to a published commit with `VITE_DOCS_REF`.
+The project library keeps the active revision in `library_documents.reference_id`.
+Check the data model against the migrated schema when adding tables or linking new architecture pages.
 
 ## Interactive retrieval under model load
 

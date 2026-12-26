@@ -9,6 +9,7 @@
 | Run the Engine on my machine | [Local check](../GETTING_STARTED.md) | Reopen a citation and compare it with the original note. |
 | Keep a workspace | [Source or Docker quickstart](guides/quickstart.md) | Create a scoped workspace and retrieve its first source. |
 | See what happens when instructions change | [Playbook walkthrough](guides/library-walkthrough.md) | Approve an edit, move the reference and open both versions. |
+| Check the architecture against working code | [Implementation map](architecture/ARCHITECTURE-COVERAGE-MATRIX.md) · [Library tables](reference/data-model.md#project-library-tables) | Trace a name, a relationship and its evidence through the access checks. |
 | Bring in my own work | [First workspace](guides/first-workspace-story.md) · [Imports](guides/integrations-and-imports.md) | Inspect proposed structure and the source behind each change. |
 | Build an app or agent | [Recipes](guides/recipes.md) · [API grants](guides/interfaces-and-publishing.md#api-grants-and-identity) | Check the caller, workspace and allowed operations. |
 | Operate a service | [Deployment options](guides/installation-and-deployment.md) · [Release identity](guides/versioning-and-releases.md) | Verify the running build, authentication and backup. |

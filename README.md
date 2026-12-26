@@ -117,7 +117,7 @@ It holds the records, full-text index, vectors and graph edges used in retrieval
 Files hold assets and workspace views.
 The graph mirror and caches can be rebuilt.
 
-[Data flow and storage](docs/architecture/STORAGE-AND-PROJECTION-MAP.md) · [Retrieval pipeline](docs/reference/search-architecture.md) · [Scope and portability](docs/guides/scope-and-portability.md)
+[Implementation map and tests](docs/architecture/ARCHITECTURE-COVERAGE-MATRIX.md) · [Data flow and storage](docs/architecture/STORAGE-AND-PROJECTION-MAP.md) · [Retrieval pipeline](docs/reference/search-architecture.md) · [Scope and portability](docs/guides/scope-and-portability.md)
 
 ## Choose an interface
 

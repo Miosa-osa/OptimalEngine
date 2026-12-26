@@ -120,17 +120,18 @@ Scopes in use: `topology`, `intake`, `signal`, `memory-core`, `retrieval`,
 
 ## Architecture Overview
 
-Optimal Engine is organized by lifecycle ownership, not by where bytes happen
-to live.
+Each layer owns a specific part of the [record lifecycle](docs/reference/data-model.md).
 
 ```text
-Tenant / Organization
-  -> Workspaces
-      -> Nodes
-          -> Sources, Signals, Claims, Facts, Memories, Workflows, Skills
+Tenant
+  -> Organization
+    -> Workspace
+      -> Nodes and relationships
+      -> Sources, signals, claims and facts
+      -> Project libraries with private or team visibility
 ```
 
-The runtime layers are:
+See the [implementation map](docs/architecture/ARCHITECTURE-COVERAGE-MATRIX.md) for code and tests behind the main layers.
 
 ```text
 Workspace / Topology

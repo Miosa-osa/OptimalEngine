@@ -48,19 +48,11 @@ Providers are things a deployment grows onto, not the default shape:
 Every mode starts from mode 1.
 You add a provider only when a limit shows you need it, and `GET /api/storage` tells you when (see [Sizes and presets](sizing-and-presets.md)).
 
-The data model is the same in every mode:
-
-```text
-Tenant / Organization
-  -> Workspace
-    -> Node graph
-      -> Source Packages, Signals, Claims, Facts, Memories, Context Packages,
-         Active Memory Pools, Workflows, Skills, packages, and exports
-```
-
-Projects are Nodes inside a Workspace.
-A Workspace is the bounded operating area.
-A package is a receiver/channel bundle; it is not a note.
+Every mode uses the same [scope and storage model](../reference/data-model.md).
+The authenticated tenant contains organizations.
+Each organization groups workspaces, and each workspace has its own nodes.
+A library project binds to a matching node and keeps private and team records separate.
+Changing the storage provider leaves those boundaries in place.
 
 ## Mode 1: Self-Hosted, Embedded
 
