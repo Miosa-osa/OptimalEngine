@@ -142,9 +142,16 @@ defmodule OptimalEngine.Signal.ClassificationCostTest do
   # `run.(input)` on a quarter of the input and on all of it: the whole may
   # cost at most @max_ratio times the quarter. Measured up to three times,
   # keeping the fastest of each, before it fails.
-  defp grows_linearly(label, quarter, whole, run, tries \\ 3, best \\ {nil, nil}) do
-    small = min_us(elem(best, 0), timed(label, fn -> run.(quarter) end))
-    big = min_us(elem(best, 1), timed(label, fn -> run.(whole) end))
+  defp grows_linearly(label, quarter, whole, run) do
+    check_growth(label, fn ->
+      {timed(label, fn -> run.(quarter) end), timed(label, fn -> run.(whole) end)}
+    end)
+  end
+
+  defp check_growth(label, sample, tries \\ 3, best \\ {nil, nil}) do
+    {quarter_us, whole_us} = sample.()
+    small = min_us(elem(best, 0), quarter_us)
+    big = min_us(elem(best, 1), whole_us)
 
     cond do
       div(big, 1000) <= @floor_ms ->
@@ -154,7 +161,7 @@ defmodule OptimalEngine.Signal.ClassificationCostTest do
         :ok
 
       tries > 1 ->
-        grows_linearly(label, quarter, whole, run, tries - 1, {small, big})
+        check_growth(label, sample, tries - 1, {small, big})
 
       true ->
         flunk(
@@ -171,19 +178,18 @@ defmodule OptimalEngine.Signal.ClassificationCostTest do
     for {shape, whole} <- shapes.(@mib), do: {shape, Map.fetch!(quarters, shape), whole}
   end
 
-  # The measure itself: work that grows with the square of the input fails it.
+  # Model one microsecond per operation. Real elapsed times for these controls
+  # depend on scheduler load and can fall below the floor on fast machines.
   test "work quadratic in its input does not pass as linear" do
-    quadratic = fn text ->
-      chunks = div(byte_size(text), 2048)
-      for i <- 1..chunks, do: :crypto.hash(:sha256, binary_part(text, 0, i * 2048))
-      :ok
-    end
-
-    text = String.duplicate("a", @mib)
+    work = fn n -> Enum.sum(1..n) end
 
     assert_raise ExUnit.AssertionError, ~r/more than 10 times/, fn ->
-      grows_linearly("quadratic", binary_part(text, 0, div(@mib, 4)), text, quadratic)
+      check_growth("quadratic", fn -> {work.(128), work.(512)} end)
     end
+  end
+
+  test "the growth check accepts linear work above the timing floor" do
+    assert :ok = check_growth("linear", fn -> {40_000, 160_000} end)
   end
 
   test "classifying a crafted line grows linearly with its length, up to 1 MiB" do

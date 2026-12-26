@@ -24,6 +24,15 @@ defmodule OptimalEngine.Analyses.ScheduleCostTest do
   defp tenant!(tenant, workspaces) do
     {:ok, _} = Tenant.create(%{id: tenant, name: "Schedule cost #{tenant}"})
 
+    # Other schedulers enumerate every active workspace in the test store.
+    # Retire this tenant's fixtures even if a later batch or assertion fails.
+    on_exit(fn ->
+      :ok =
+        Store.raw_execute("UPDATE workspaces SET status = 'archived' WHERE tenant_id = ?1", [
+          tenant
+        ])
+    end)
+
     for chunk <- Enum.chunk_every(1..workspaces, 100) do
       values =
         Enum.map_join(chunk, ", ", fn i -> "('#{tenant}:w#{i}', '#{tenant}', 'w#{i}', 'W #{i}')" end)

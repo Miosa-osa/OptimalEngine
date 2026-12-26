@@ -153,14 +153,24 @@ python3 benchmarks/scripts/judge_results.py \
   --out benchmarks/results/run-judged.jsonl
 ```
 
-Run endpoint speed and reliability:
+Measure the read paths against an isolated Engine with representative records.
+Set `OPTIMAL_BENCH_KEY` in the environment from a secret store using a read-only key scoped to that workspace.
+Replace the example workspace and port with your test values.
+The runner sends the key only with `--authenticated` and requires loopback or HTTPS.
+For a fixture that allows anonymous reads, omit the flag.
 
 ```bash
 python3 benchmarks/scripts/system_benchmark.py \
+  --engine-url http://127.0.0.1:4388 --authenticated \
   --profile smoke \
   --workspace default:example \
   --out benchmarks/results/system-smoke.json
 ```
+
+A successful request must return HTTP 200 and a JSON object containing the expected field for that endpoint.
+The runner rejects redirects, error payloads and empty endpoint selections.
+An empty search result is still a valid response for measuring latency.
+Check ranking and citations separately with queries that have known answers.
 
 The system harness reports attempted requests per second and successful requests per second separately.
 Latency percentiles include successful requests only, so fast 429 rejections cannot make an overloaded endpoint look healthy.
@@ -170,6 +180,7 @@ Measure cold-first-request behavior separately:
 
 ```bash
 python3 benchmarks/scripts/system_benchmark.py \
+  --engine-url http://127.0.0.1:4388 --authenticated \
   --profile smoke \
   --warmup 0 \
   --workspace default:example \

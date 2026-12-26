@@ -214,6 +214,57 @@ defmodule OptimalEngine.Sync.LedgerRedactionTest do
       assert_hashes_hold(ctx.ws)
     end
 
+    test "a safe rewrite captured in the erasure millisecond survives the seal", ctx do
+      id = "ctx-tied-#{ctx.n}"
+      seed_context!(ctx, id, ctx.token)
+      seal!()
+      at = "2025-12-31T23:59:59.999"
+
+      assert {:ok, :rewritten} =
+               Store.transaction(fn txn ->
+                 Redaction.rewrite_context(
+                   txn,
+                   ctx.tenant,
+                   ctx.ws,
+                   id,
+                   fn ->
+                     {:ok, 1} =
+                       Store.txn_execute(
+                         txn,
+                         "UPDATE contexts SET content='safe', l0_abstract='', l1_overview='' WHERE id=?1",
+                         [id]
+                       )
+
+                     # Pin the clock tick rather than relying on the two writes being quick.
+                     {:ok, 1} =
+                       Store.txn_execute(
+                         txn,
+                         """
+                           UPDATE sync_capture SET occurred_at=?1 WHERE workspace_id=?2 AND entity_key=?3
+                             AND table_name='contexts' AND operation='update'
+                         """,
+                         [at, ctx.ws, id]
+                       )
+
+                     {:ok, :rewritten}
+                   end,
+                   at
+                 )
+               end)
+
+      seal!()
+      changes = Sync.changes(ctx.tenant, ctx.ws, since: 0, limit: 2000)["mutations"]
+
+      assert [safe] =
+               Enum.filter(changes, &(&1["entity_type"] == "contexts" and &1["entity_id"] == id))
+
+      assert safe["payload"]["row"]["content"] == "safe"
+      assert safe["occurred_at"] > at
+      assert Redaction.erased_version(ctx.ws, "contexts", safe) == nil
+      assert Redaction.erased_version(ctx.ws, "contexts", %{safe | "occurred_at" => at}) == at
+      assert_hashes_hold(ctx.ws)
+    end
+
     test "a retention redact replaces the text in the ledger and replicates the redacted context",
          ctx do
       email = "jane.#{ctx.n}@example.com"

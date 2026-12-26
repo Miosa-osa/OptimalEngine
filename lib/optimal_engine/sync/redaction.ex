@@ -909,15 +909,47 @@ defmodule OptimalEngine.Sync.Redaction do
     :ok
   end
 
-  # The time of an erasure, as change capture writes `occurred_at`
-  # (`YYYY-MM-DDTHH:MM:SS.sss`, UTC), so a peer compares the two as text.
-  defp version_now do
-    {{y, mo, d}, {h, mi, sec}} = :calendar.universal_time()
-    ms = rem(System.os_time(:millisecond), 1000)
+  @doc """
+  Redact every older context change and capture its sanitized replacement
+  inside the same transaction. Only retention uses this operation.
+  """
+  def rewrite_context(txn, tenant, workspace, id, rewrite, version \\ version_now()) do
+    with {:ok, _} <-
+           redact_rows(txn, workspace, "contexts", [id],
+             tenant_id: tenant,
+             reason: "retention_redact",
+             version: version
+           ),
+         {:ok, result} <- rewrite.() do
+      # redact_rows removed all pending non-delete changes for this exact
+      # context. The only update still visible here is the safe replacement.
+      # Capture and the inclusive erasure cutoff share millisecond precision.
+      # Order the replacement strictly later without weakening the cutoff
+      # for any previously captured or incoming changes.
+      next =
+        version
+        |> NaiveDateTime.from_iso8601!()
+        |> NaiveDateTime.add(1, :millisecond)
+        |> NaiveDateTime.to_iso8601()
 
-    :io_lib.format("~4..0B-~2..0B-~2..0BT~2..0B:~2..0B:~2..0B.~3..0B", [y, mo, d, h, mi, sec, ms])
-    |> IO.iodata_to_binary()
+      with {:ok, _} <-
+             Store.txn_execute(
+               txn,
+               """
+                 UPDATE sync_capture SET occurred_at=?1
+                 WHERE workspace_id=?2 AND entity_key=?3 AND table_name='contexts'
+                   AND operation='update' AND occurred_at<=?4
+               """,
+               [next, workspace, id, version]
+             ) do
+        {:ok, result}
+      end
+    end
   end
+
+  # One clock read keeps the seconds and fractional part on the same tick.
+  defp version_now,
+    do: DateTime.utc_now(:millisecond) |> DateTime.to_naive() |> NaiveDateTime.to_iso8601()
 
   @doc """
   What a request a peer sent asks of this Engine, checked: it carries the

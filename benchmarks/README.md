@@ -129,10 +129,15 @@ Never put provider API keys in question files or result files.
 
 ## System Performance
 
-Measure endpoint tail latency, throughput, reliability, and declared SLOs:
+Measure the latency, throughput and reliability of a seeded test workspace.
+Set `OPTIMAL_BENCH_KEY` in the environment from a secret store using a read-only key scoped to that workspace.
+Replace the example workspace and port with your test values.
+The runner sends the key only with `--authenticated` and requires loopback or HTTPS.
+For a fixture that allows anonymous reads, omit the flag.
 
 ```bash
 python3 benchmarks/scripts/system_benchmark.py \
+  --engine-url http://127.0.0.1:4388 --authenticated \
   --profile smoke \
   --workspace default:example \
   --out benchmarks/results/system-smoke.json
