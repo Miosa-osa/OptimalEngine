@@ -210,3 +210,10 @@ The installer test releases the held lock at the first wait, so archive verifica
 A workspace score only counts as recorded after its snapshot insert succeeds.
 An insert failure returns an error for that workspace and the rest of the scheduled pass continues.
 The test suite runs the pass explicitly against both stores so its timer cannot race the tests that simulate an unavailable store.
+
+## Startup and text search
+
+The HTTP listener starts only after authentication has registered or rotated the configured key.
+The first authenticated request must succeed on a fresh store without a retry.
+A lexical search across all record types inherits lexical memory search unless the caller explicitly requests hybrid memory search.
+A request for matching text should still finish when the embedding service is offline.

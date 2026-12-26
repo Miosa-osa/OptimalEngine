@@ -344,7 +344,8 @@ defmodule OptimalEngine.API.Router do
     memory_embedding_provider_model = query_param(conn, "memory_embedding_provider_model", nil)
     memory_inference_embedding_model = query_param(conn, "memory_inference_embedding_model", nil)
     memory_query_prefix = query_param(conn, "memory_query_prefix", "")
-    memory_search_mode = query_param(conn, "memory_search_mode", "hybrid")
+    # Leave the default to Search so a lexical request stays local to the text index.
+    memory_search_mode = query_param(conn, "memory_search_mode", nil)
     as_of = query_param(conn, "as_of", nil)
     mode = search_mode(query_param(conn, "mode", nil))
     full_content? = query_param(conn, "content", "full") != "snippet"
