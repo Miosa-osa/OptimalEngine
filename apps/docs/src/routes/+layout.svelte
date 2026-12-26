@@ -1,147 +1,110 @@
 <script lang="ts">
   import '../app.css';
   import EngineThemeToggle from '$lib/components/EngineThemeToggle.svelte';
+  import { repository, source } from '$lib/source';
 
   let { children } = $props();
 </script>
 
-<div class="shell">
-  <header class="glass-header">
-    <div class="header-inner">
-      <a href="/" class="wordmark">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <circle cx="12" cy="12" r="10" stroke="var(--accent)" stroke-width="1.5" />
-          <path d="M8 12h8M12 8v8" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" />
-        </svg>
-        <span>Optimal Engine</span>
-        <span class="badge">docs index</span>
-      </a>
+<a href="#content" class="skip">Skip to content</a>
+<header>
+  <div class="container bar">
+    <a href="/" class="brand">
+      <img src="/favicon.svg" alt="" width="27" height="27" />
+      Optimal Engine <span>Docs</span>
+    </a>
+    <nav aria-label="Primary">
+      <a href="#guides">Guides</a>
+      <a href={source('docs/reference/api.md')}>API</a>
+      <a href={source('benchmarks/RESULTS.md')}>Benchmarks</a>
+    </nav>
+    <a class="repo" href={repository}>GitHub <span aria-hidden="true">↗</span></a>
+    <EngineThemeToggle />
+  </div>
+</header>
 
-      <nav class="header-nav" aria-label="Primary">
-        <a href="https://github.com/Miosa-osa/OptimalEngine/blob/main/README.md" class="header-link">README</a>
-        <a href="https://github.com/Miosa-osa/OptimalEngine/tree/main/docs" class="header-link">Docs</a>
-        <a href="https://github.com/Miosa-osa/OptimalEngine/blob/main/docs/reference/backend-readiness.md" class="header-link">Backend</a>
-      </nav>
+<main class="container" id="content">
+  {@render children()}
+</main>
 
-      <div class="header-actions">
-        <a
-          href="https://github.com/Miosa-osa/OptimalEngine"
-          target="_blank"
-          rel="noopener"
-          class="pill pill-ghost"
-          aria-label="GitHub"
-        >
-          GitHub
-        </a>
-        <EngineThemeToggle />
-      </div>
-    </div>
-  </header>
-
-  <main class="main-content">
-    <div class="content-inner">
-      {@render children()}
-    </div>
-  </main>
-</div>
+<footer class="container">
+  <a href={source('README.md')}>Engine overview</a>
+  <a href={source('docs/README.md')}>All documentation</a>
+  <a href={source('CONTRIBUTING.md')}>Contribute</a>
+  <a href={source('LICENSE')}>Apache 2.0</a>
+</footer>
 
 <style>
-  .shell {
-    display: flex;
-    flex-direction: column;
-    min-height: 100vh;
+  .skip {
+    position: fixed;
+    top: 0.5rem;
+    left: 0.5rem;
+    z-index: 2;
+    background: var(--bg);
+    padding: 0.75rem;
+    transform: translateY(-160%);
   }
 
-  .glass-header {
-    position: sticky;
-    top: 0;
-    z-index: 100;
-    height: var(--header-height);
-    background: var(--bg-glass);
-    backdrop-filter: blur(16px) saturate(1.4);
-    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  .skip:focus { transform: none; }
+
+  header {
     border-bottom: 1px solid var(--border);
   }
 
-  .header-inner {
-    max-width: 1100px;
-    margin: 0 auto;
-    padding: 0 1.5rem;
-    height: 100%;
+  .bar, nav, .brand, footer {
     display: flex;
     align-items: center;
-    gap: 2rem;
   }
 
-  .wordmark {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-weight: 600;
-    font-size: 0.9375rem;
+  .bar {
+    min-height: 4.4rem;
+    gap: 1.25rem;
+  }
+
+  nav, footer { gap: 1.6rem; }
+
+  .brand {
+    gap: 0.55rem;
     color: var(--text);
-    text-decoration: none;
-    flex-shrink: 0;
+    font-size: 1.02rem;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+    margin-right: auto;
   }
 
-  .wordmark:hover {
-    text-decoration: none;
-    color: var(--text);
+  .brand span {
+    font-weight: 450;
+    color: var(--text-muted);
+    margin-left: 0.1rem;
   }
 
-  .badge {
-    font-size: 0.6875rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    background: var(--accent-dim);
-    color: var(--accent);
-    padding: 0.125rem 0.4rem;
-    border-radius: var(--r-pill);
-    border: 1px solid var(--border-accent);
-  }
-
-  .header-nav {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    flex: 1;
-  }
-
-  .header-link {
+  nav a, footer a, .repo {
     font-size: 0.875rem;
     color: var(--text-muted);
-    padding: 0.375rem 0.625rem;
-    border-radius: var(--r-sm);
-    text-decoration: none;
+    padding-block: 0.6rem;
   }
 
-  .header-link:hover {
-    color: var(--text);
-    background: var(--bg-hover);
-    text-decoration: none;
+  .repo {
+    border-left: 1px solid var(--border);
+    padding: 0 0 0 1.25rem;
+    margin-left: 0.25rem;
   }
 
-  .header-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-left: auto;
+  footer {
+    border-top: 1px solid var(--border);
+    flex-wrap: wrap;
+    padding-block: 1.5rem 2.25rem;
+    row-gap: 0;
   }
 
-  .main-content {
-    flex: 1;
-    padding: 3rem 1.5rem;
+  @media (max-width: 720px) {
+    .bar { gap: 0.85rem; }
+    nav { display: none; }
+    .repo { border: 0; padding: 0; }
   }
 
-  .content-inner {
-    max-width: 960px;
-    margin: 0 auto;
-  }
-
-  @media (max-width: 768px) {
-    .header-nav {
-      display: none;
-    }
+  @media (max-width: 375px) {
+    .brand span { display: none; }
+    footer { column-gap: 1rem; }
   }
 </style>

@@ -1,89 +1,66 @@
 <script lang="ts">
-	interface Props {
-		code: string;
-		lang?: string;
-		filename?: string;
-	}
+  let { code, filename }: { code: string; filename: string } = $props();
+  let message = $state('Copy');
+  let block: HTMLElement;
 
-	let { code, lang = 'bash', filename = '' }: Props = $props();
-
-	let copied = $state(false);
-
-	async function copy() {
-		await navigator.clipboard.writeText(code);
-		copied = true;
-		setTimeout(() => (copied = false), 1800);
-	}
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code);
+      message = 'Copied';
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(block);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      message = 'Copy selection';
+    }
+    setTimeout(() => (message = 'Copy'), 2200);
+  }
 </script>
 
-<div class="code-block">
-	{#if filename}
-		<div class="code-header">
-			<span class="filename">{filename}</span>
-			<button class="copy-btn" onclick={copy} aria-label="Copy code">
-				{copied ? 'Copied' : 'Copy'}
-			</button>
-		</div>
-	{:else}
-		<button class="copy-btn float" onclick={copy} aria-label="Copy code">
-			{copied ? 'Copied' : 'Copy'}
-		</button>
-	{/if}
-	<pre class="lang-{lang}"><code>{code}</code></pre>
+<div class="commands">
+  <div class="toolbar">
+    <span>{filename}</span>
+    <button onclick={copy} aria-live="polite">{message}</button>
+  </div>
+  <pre><code bind:this={block}>{code}</code></pre>
 </div>
 
 <style>
-	.code-block {
-		position: relative;
-		margin-bottom: 1.5rem;
-	}
+  .commands {
+    min-width: 0;
+    background: var(--bg-elevated);
+    border-radius: var(--r-md);
+    border: 1px solid var(--border);
+  }
 
-	.code-block pre {
-		margin-bottom: 0;
-		border-radius: var(--r-md);
-	}
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    padding: 0.4rem 0.7rem 0.4rem 1.15rem;
+    font-size: 0.82rem;
+    color: var(--text-muted);
+  }
 
-	.code-header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		background: var(--bg-elevated);
-		border: 1px solid var(--border);
-		border-bottom: none;
-		border-radius: var(--r-md) var(--r-md) 0 0;
-		padding: 0.5rem 1rem;
-	}
+  button {
+    color: var(--accent);
+    background: transparent;
+    border: 0;
+    border-radius: var(--r-sm);
+    font-weight: 560;
+    padding: 0.45rem 0.65rem;
+  }
 
-	.code-header + pre {
-		border-radius: 0 0 var(--r-md) var(--r-md);
-	}
+  button:hover { background: var(--bg-hover); }
 
-	.filename {
-		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		color: var(--text-muted);
-	}
-
-	.copy-btn {
-		font-size: 0.75rem;
-		font-family: var(--font-sans);
-		color: var(--text-subtle);
-		background: none;
-		border: none;
-		cursor: pointer;
-		padding: 0.25rem 0.5rem;
-		border-radius: var(--r-sm);
-		transition: color 0.12s;
-	}
-
-	.copy-btn:hover {
-		color: var(--text);
-	}
-
-	.copy-btn.float {
-		position: absolute;
-		top: 0.625rem;
-		right: 0.75rem;
-		z-index: 1;
-	}
+  pre {
+    border: 0;
+    border-radius: 0 0 var(--r-md) var(--r-md);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.75;
+  }
 </style>
