@@ -233,3 +233,9 @@ Read the full tier to compare source text after a summary has been generated.
 The Docker image starts the store before the operator mints a key through the running release.
 The probe uses a separate read-only key.
 Leave the runtime channel unset in the image so the compiled channel survives an ordinary container start.
+
+## Interactive retrieval under model load
+
+Optional intent expansion uses a 200 ms availability probe and an 800 ms generation deadline, capped by the configured model timeout.
+A slow response falls back to the original query so retrieval can proceed.
+A failed short probe must not suppress a longer check or a check against another host.

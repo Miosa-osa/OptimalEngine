@@ -22,6 +22,11 @@ defmodule OptimalEngine.Retrieval.IntentAnalyzer do
   alias OptimalEngine.MemoryCore.GovernedModel
   require Logger
 
+  # Leave time for retrieval inside the interactive RAG latency budget.
+  # A slow model may cost at most one second of network waits for optional expansion.
+  @probe_timeout_ms 200
+  @generation_timeout_ms 800
+
   @typedoc "Analyzed intent for a search query."
   @type intent_map :: %{
           expanded_query: String.t(),
@@ -75,7 +80,7 @@ defmodule OptimalEngine.Retrieval.IntentAnalyzer do
   @spec analyze(String.t()) :: {:ok, intent_map()}
   def analyze(query) when is_binary(query) do
     intent =
-      if Ollama.available?() do
+      if Ollama.available?(timeout_ms: @probe_timeout_ms) do
         llm_analyze(query)
       else
         fallback_analyze(query)
@@ -98,7 +103,9 @@ defmodule OptimalEngine.Retrieval.IntentAnalyzer do
       GovernedModel.call_model(
         "intent_analyzer.generate",
         %{"chars" => String.length(prompt)},
-        fn -> Ollama.generate(prompt, system: @llm_system_prompt) end,
+        fn ->
+          Ollama.generate(prompt, system: @llm_system_prompt, timeout_ms: @generation_timeout_ms)
+        end,
         model_id: generate_model,
         model_task_type: "generation"
       )
