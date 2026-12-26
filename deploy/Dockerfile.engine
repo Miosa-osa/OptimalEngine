@@ -248,6 +248,8 @@ EXPOSE 4200
 # reverse proxy in production.
 # ERL_CRASH_DUMP_SECONDS=0 writes no crash dump: one holds ETS tables and
 # process heaps, which is customer data, in the working directory.
+# Leave OPTIMAL_RELEASE_CHANNEL unset here. The binary carries the build
+# channel, and only an explicit operator override should take precedence.
 ENV OPTIMAL_ENGINE_ROOT=/data \
     OPTIMAL_ENGINE_DB=/data/.optimal/index.db \
     OPTIMAL_ENGINE_CACHE=/data/.optimal/cache \
@@ -258,7 +260,6 @@ ENV OPTIMAL_ENGINE_ROOT=/data \
     OPTIMAL_API_PORT=4200 \
     OPTIMAL_API_INTERFACE=0.0.0.0 \
     OPTIMAL_AUTH_REQUIRED=true \
-    OPTIMAL_RELEASE_CHANNEL=dev \
     ERL_CRASH_DUMP_SECONDS=0
 
 # Secrets are environment-only and carry no value in the image:

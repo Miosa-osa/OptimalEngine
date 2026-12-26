@@ -780,6 +780,10 @@ call() {
       fi
       ;;
     404)
+      if [ "$_ce" = workspace_not_registered ]; then
+        print_error_body
+        die 1 "HTTP 404 from $_cm $_cp: $_ce. Run '$PROG workspaces' and use the full workspace ID."
+      fi
       # The Engine serves no such route (not a missing record): see maint.
       if [ -n "${NO_ROUTE:-}" ] && [ "$_ce" = "not found" ]; then
         die "$EX_CONFIG" "$NO_ROUTE"

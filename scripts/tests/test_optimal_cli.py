@@ -766,6 +766,16 @@ class AuthAndSecrecyTests(CliTestCase):
             self.assertNotIn(char, result.stderr)
         self.assertIn('a?b?c?d?e', result.stderr)
 
+    def test_unregistered_workspace_explains_how_to_find_the_id_without_retrying(self):
+        self.env['OPTIMAL_ENGINE_API_KEY'] = KEY
+        self.fake.routes[('POST', '/api/ingest')] = (404, {'error': 'workspace_not_registered'})
+        result = self.run_cli('capture', 'Supplier renewal', 'personal')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('HTTP 404 from POST /api/ingest: workspace_not_registered', result.stderr)
+        self.assertIn('optimal workspaces', result.stderr)
+        self.assertIn('workspace ID', result.stderr)
+        self.assertEqual(len(self.fake.requests), 1)
+
     def test_workspace_required(self):
         self.env['OPTIMAL_ENGINE_API_KEY'] = KEY
         self.fake.routes[('GET', '/api/memory')] = (400, {'error': 'workspace_required'})

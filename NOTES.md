@@ -224,3 +224,12 @@ Use the registered workspace ID from the creation response for the whole conform
 A missing ID must never cause a write or archive against a guessed slug.
 Validate the pre-send report fields even on HTTP 200.
 An installed release can ship Mix modules without a running Mix application, so the checkout verifies the generated API reference and the installed checker reports that repository-only check as skipped.
+
+## First-run verification
+
+A new workspace returns a tenant-qualified ID, even when the operator supplies a short slug.
+The Engine-only proof uses that ID from creation through capture, answer, cited read and assembly.
+Read the full tier to compare source text after a summary has been generated.
+The Docker image starts the store before the operator mints a key through the running release.
+The probe uses a separate read-only key.
+Leave the runtime channel unset in the image so the compiled channel survives an ordinary container start.
