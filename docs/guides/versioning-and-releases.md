@@ -169,9 +169,21 @@ After upgrading:
     Hosts take their ext4 root from the `miosa-sandbox` template build (`create-template.sh`), not from a raw Ubuntu image; the release tarball is what is unpacked on top of it.
     A managed host never downloads the tarball from GitHub at runtime: the release captain copies the attached files into the staging root by hand, and staging reads them from there.
 
-CI rejects a release tag that does not exactly match the application version.
+### Verify a release candidate
 
-The release toolchain is one Elixir and OTP pair, named in two places that move together: `BUILDER_IMAGE` in `deploy/Dockerfile.engine` and the `test-current` job in `.github/workflows/ci.yml` (Elixir 1.19.5 / OTP 28.5.0.5 from 0.3.10).
+1. Check that the intended Forge branch and GitHub mirror resolve to the same full commit.
+   Compare their target branches independently.
+2. Inspect [MIOSA CI](../../.miosa/automations.yml) on that exact Forge commit.
+   Require both Elixir test partitions, the Elixir checks, client archives, MCP and agent control plane to pass.
+   Check each host's required reviews and checks before merging.
+3. Verify the release tag against `mix.exs` and the tag target against the reviewed commit.
+   The version script checks a GitHub-style tag only when `GITHUB_REF_TYPE=tag` and `GITHUB_REF_NAME` are set.
+   A normal Forge branch run checks source consistency only.
+4. Record the artifact digest and compare the running Engine's build SHA, version, channel and migration with the approved artifact.
+   Run an authenticated check against a disposable workspace before announcing an upgrade.
+
+The release toolchain is pinned by `BUILDER_IMAGE` in [the Engine Dockerfile](../../deploy/Dockerfile.engine) to Elixir 1.19.5 and OTP 28.5.0.5.
+The Forge format step uses the matching Elixir version with an OTP 27 archive.
 A build host that sets `BUILDER_IMAGE` to an image it already has must pick one on OTP 28.3 or later.
 OTP 28.0 to 28.2 (erts 16.0 and 16.1) can crash the whole VM when a process is killed during a long regular expression match, which is what a classification time limit does to a slow document; OTP 28.3 fixed it.
 

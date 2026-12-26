@@ -1,148 +1,103 @@
-# Getting Started
+# Run Optimal Engine locally
 
-This is the shortest path to a working local Optimal Engine.
+Choose a path by what you want to keep.
 
-Optimal Engine is backend-first. You do not need Docker or a frontend to start.
-The CLI, Mix tasks, HTTP API, and agent tools can all operate against the same
-workspace.
-
-## 1. Install
-
-Requirements:
-
-| Tool | Use |
+| Goal | Start here |
 | --- | --- |
-| Elixir `~> 1.17` | Engine runtime and CLI tasks. |
-| Erlang/OTP 27+, not 28.0 to 28.2 | BEAM runtime. Those three releases can crash the whole VM; use 28.3 or later. |
-| C toolchain | SQLite NIF build. |
-| Node 20+ | Optional app/site/docs surfaces only. |
-| `pdftotext`, `tesseract`, `ffmpeg` | Optional multimodal extraction helpers. |
+| Check one answer against its source and stop the server | [Run the local check](#run-the-local-check) |
+| Keep a workspace and try the commands yourself | [Authenticated quickstart](docs/guides/quickstart.md) |
+| Try a project, a proposed edit and a review | [Playbook walkthrough](docs/guides/library-walkthrough.md) |
+| Work on the Engine or its filesystem views | [Developer setup](docs/guides/getting-started.md) |
+| Connect to an Engine that already exists | [Configure the client](docs/guides/cli.md#configure) |
 
-macOS:
+## Build tools
 
-```bash
-brew install elixir node ffmpeg tesseract snappy
-mix deps.get
-mix compile
-```
+For a source checkout, use Git, Elixir `~> 1.17`, Erlang/OTP 27 or 28.3+, Mix with Hex and Rebar, and a C/C++ build toolchain.
+Avoid OTP 28.0 through 28.2.
+Install the Snappy development library for the native RocksDB dependency.
 
-## 2. Verify The Engine
+The local check also uses Bash, curl, awk, OpenSSL and Python 3.
+It uses SQLite and lexical search.
+You can run it without Docker, a hosted account, an embedding service or a paid model.
 
-```bash
-bin/optimal doctor
-bin/optimal health
-```
+On macOS, install the Xcode command line tools and use `brew install elixir snappy`.
+On Linux, include the compiler, make and development headers for Snappy, OpenSSL, zstd and LZ4.
 
-For a running service, also inspect `GET /api/stores/audit`.
-Do not start a second process against a live user store merely to run a diagnostic.
-The fixture-writing reality check belongs in a [disposable environment](docs/guides/installation-and-deployment.md#isolated-fixture-verification).
+If this is your first Mix project, install Hex and Rebar when prompted or run `mix local.hex` and `mix local.rebar`.
 
-## 3. Create A Workspace
-
-Create the workspace topology first. This gives the engine a tenant/workspace
-scope, starter Nodes, rhythm files, agent SOP, and projection records.
+## Choose a checkout
 
 ```bash
-mix optimal.setup my-workspace --name "My Workspace"
+git clone https://github.com/Miosa-osa/OptimalEngine.git
+cd OptimalEngine
+cat engine-contract.json
 ```
 
-The setup flow creates:
+A normal clone follows `main`.
+If you are reading a pull request, check out its revision in your **new clone** before running branch-specific examples.
+A release tag, a review branch and an installed server can each point to different code.
 
-```text
-Organization / tenant
-  -> workspace
-  -> starter Nodes
-  -> node types
-  -> relationships
-  -> markdown projection files
-  -> rhythm folders
-  -> agent operating instructions
-```
+The playbook walkthrough needs `governed_library_v1`.
+Check [the contract](engine-contract.json) in your checkout and `apps/cli/optimal version --field engine.capabilities` on a running server.
+A server restart alone cannot add a missing release capability.
 
-If you want to start from a copied filesystem template instead, use:
+## Run the local check
+
+In a clean shell with no production credentials or provider settings, choose a free loopback port.
+Keep the directory path so you can inspect and remove this run.
 
 ```bash
-mix optimal.init ./my-workspace
+proof_dir=$(mktemp -d)
+DATA="${proof_dir:?}" PORT=4211 \
+  scripts/proof-engine-only.sh
 ```
 
-Then paste messy notes, imports, transcripts, markdown, or tool outputs into the
-workspace and ingest them. Intake preserves raw source first, then classifies,
-routes, extracts claims, and builds searchable memory.
+The [script](scripts/proof-engine-only.sh) fetches dependencies, starts the Engine with a temporary database and stops the process on exit.
+Initial compilation can take several minutes.
+The check writes only sample records to that store.
 
-## 4. Use The Sample Workspace
+| Output on this revision | What passed |
+| --- | --- |
+| `TOPOLOGY_MATCH=true` | An organization, its workspaces and a person survived import and export. |
+| `CITATION_MATCH=true` | Search and the answer cited the same signal. Reopening it returned the exact input and assembly stayed in the intended workspace. |
+| `AUTHORITY_STATUS=200` | The authenticated operator could list pending requests. |
+| `PASS engine-only quickstart` | All steps completed within the script's time limit. |
+
+## Inspect the result
 
 ```bash
-mix optimal.ingest_workspace sample-workspace
-mix optimal.search "launch blockers"
-mix optimal.rag "what should I know before the weekly review?"
-mix optimal.wiki render-tree --workspace sample
+python3 -m json.tool "$proof_dir/answer.json"
+python3 -m json.tool "$proof_dir/search.json"
 ```
 
-## 5. Use The Local Wrapper
+Compare `envelope.sources` with `results[0].uri`.
+Look for the supplier note and the words “contract review is still open.”
+A later decision to approve it would need its own source.
 
-The checked-in `bin/optimal` wrapper is the source-checkout surface for agents and humans:
+The temporary directory includes the database and server log.
+If the check fails, inspect `"$proof_dir/server.log"` locally and use a **new** directory and free port for a retry.
+Remove the disposable directory when you finish.
+Keep real workspace data, credentials and logs out of Git.
 
-```bash
-bin/optimal status
-bin/optimal setup my-workspace --name "My Workspace"
-bin/optimal find "customer portal requirements" --workspace default:my-workspace
-bin/optimal rag "prep me for the platform launch review" --workspace default:my-workspace
-```
+## Common first-run questions
 
-An agent can use regular CLI tools (`ls`, `rg`, `cat`, `git`, `curl`) and the
-Optimal Engine CLI. MCP/tool servers are useful when authentication,
-schema-validation, remote resources, or audit justify the extra structure.
+**Why did the server stop?**
+The automated check owns its process.
+Use the [persistent quickstart](docs/guides/quickstart.md) to work with a running server.
 
-Read [API grants and migration](docs/guides/interfaces-and-publishing.md#api-grants-and-identity) before using HTTP credentials.
-Local CLI access is trusted operator access; API-key scopes do not sandbox local processes.
+**Which command should I use?**
+`apps/cli/optimal` talks to the configured HTTP service.
+`bin/optimal` is the checkout wrapper.
+Native Mix tasks can open a local store directly.
+Use one owner per database and avoid starting another runtime against it.
 
-## 6. Storage Model
+**Why does status work while the storage audit fails?**
+Check the failing item in the audit.
+A new store can lack a verified backup.
+Follow the [first backup steps](docs/guides/quickstart.md#verify-a-backup) for a server you administer.
 
-One local SQLite database is enough to start:
+**Why is my project empty?**
+Check the server, key, full workspace ID, project slug and private or team visibility.
+See [project discovery](docs/guides/governed-library.md#find-a-project) before importing anything again.
 
-```text
-.optimal/index.db
-```
-
-The database owns governed runtime state. Markdown files are projections and
-editing surfaces.
-
-```text
-Database:
-  workspaces, nodes, source packages, claims, facts, memories,
-  context packages, active pools, workflows, skills, tools, audit
-
-Markdown:
-  node pages, current state, signals, packages, loops, wiki projections
-
-Indexes/caches:
-  FTS, embeddings, summaries, parser output, rebuildable acceleration
-```
-
-## 7. Optional Docker
-
-Docker is for a packaged backend service:
-
-```bash
-cd deploy
-cp env.example .env
-docker compose up --build
-```
-
-The default compose stack starts only the backend engine. Optional surfaces are
-behind the `surfaces` profile:
-
-```bash
-docker compose --profile surfaces up --build
-```
-
-## 8. What To Read Next
-
-- [README.md](README.md): product and architecture overview.
-- [docs/README.md](docs/README.md): docs map.
-- [docs/architecture/ENGINE-STRUCTURE.md](docs/architecture/ENGINE-STRUCTURE.md):
-  runtime architecture.
-- [docs/architecture/STORAGE-AND-PROJECTION-MAP.md](docs/architecture/STORAGE-AND-PROJECTION-MAP.md):
-  where state lives and what is only a projection.
-- [sample-workspace/README.md](sample-workspace/README.md): workspace
-  projection example.
+[Back to the Engine](README.md) · [All guides](docs/README.md)

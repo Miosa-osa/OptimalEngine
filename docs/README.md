@@ -1,364 +1,115 @@
-# Optimal Engine Documentation
+# Optimal Engine documentation
 
-This index helps navigate Optimal Engine documentation.
-[agent-authority.json](../agent-authority.json) classifies current contracts, references, and historical evidence; links in this index do not grant authority.
+[Engine overview](../README.md) · [Source contract](../engine-contract.json) · [HTTP API](reference/api.md) · [CLI and MCP](guides/cli.md) · [Benchmark results](../benchmarks/RESULTS.md)
 
-Optimal Engine is a self-hosted second brain and operating engine for human and
-AI workspaces. It is not only a database, not only a markdown workspace, and not
-only an agent runner. It is the runtime that connects those surfaces through
-governed topology, source evidence, memory, retrieval, workflows, tools, and
-projections.
+## Start here
 
-Read [control-plane evidence and limits](guides/agent-control-plane.md) and [API grants and migration](guides/interfaces-and-publishing.md#api-grants-and-identity) when evaluating governance or integrating a client.
-
-## Start Here
-
-Read these in order:
-
-0. [Agent boot](../AGENTS.md)
-   The repo-level boot contract for agents: canonical repo, local startup,
-   runtime data boundary, store model, isolation rules, and verification before
-   push.
-
-1. [Getting started](guides/getting-started.md)
-   Install, run the engine, create a workspace, initiate from a messy dump, and
-   inspect the result.
-
-2. [First workspace story](guides/first-workspace-story.md)
-   How a user brings existing markdown, company wiki pages, tools, packages,
-   channels, and messy context into a self-updating workspace.
-
-3. [Roadmap](ROADMAP.md)
-   Backend-first build gates, layer guide, diagrams, and what each part is used
-   for.
-
-4. [Engine structure](architecture/ENGINE-STRUCTURE.md)
-   The clean system map: organization, workspace, nodes, layers, stores,
-   projections, agents, and loops.
-
-5. [Storage and projection map](architecture/STORAGE-AND-PROJECTION-MAP.md)
-   Which substrate stores what, which layer owns meaning, and which surfaces
-   display/control the state.
-
-6. [Storage capabilities and workspace flow](architecture/STORAGE-CAPABILITIES-AND-WORKSPACE-FLOW.md)
-   How local-first storage expands into self-hosted, cloud, and Fractal enterprise capabilities without changing workspace ownership or module contracts.
-
-7. [Store and layer reality](guides/store-and-layer-reality.md)
-   Plain-language explanation of what actually runs, which stores are required,
-   which are optional, how RAG and graph views fit, and how to verify each layer.
-
-8. [Installation and deployment](guides/installation-and-deployment.md)
-   Local CLI setup, Docker, production/organization setup, store roles,
-   multimodality profiles, and enterprise readiness.
-
-9. [Signal theory](concepts/signal-theory.md)
-   How the engine breaks noisy input into Mode, Genre, Type, Format, and
-   Structure before routing, extracting, packaging, or retrieving it.
-
-10. [Workspace filesystem](guides/workspace-filesystem.md)
-   What the markdown/file projection looks like and how edits flow back into
-   governed engine state.
-
-11. [Scope switching](guides/scope-switching.md)
-   How organization, workspace, Node, and Active Memory Pool scope affect
-   permissions, retrieval, routing, tools, and exports.
-
-12. [Naming and aliases](guides/naming-and-aliases.md)
-   How user language maps to canonical engine objects without creating routing
-   noise.
-
-13. [Packages and exports](guides/packages-and-exports.md)
-   Where receiver/channel bundles live, how they differ from exports, and why
-   Node-owned packages stay under Nodes.
-
-14. [Integrations and imports](guides/integrations-and-imports.md)
-   How to inventory existing systems, connect common communication channels,
-   import old context, and define recurring package types.
-   A Notion export imports in one request with the
-   [Notion import](guides/notion-import.md).
-
-15. [Agent and CLI SOP](guides/agent-cli-sop.md)
-   How a human, Codex, Claude Code, an MCP client, a script, or an app should
-   operate the system without bypassing governance.
-
-16. [Tool surfaces and loops](guides/tool-surfaces-and-loops.md)
-   When to use CLI, MCP, A2A, APIs, connectors, scripts, and scheduled jobs,
-   and how self-updating loops feed back into memory.
-
-17. [Interfaces and publishing](guides/interfaces-and-publishing.md)
-   How custom apps, dashboards, MCP clients, public links, static sites,
-   package delivery flows, and deployment tools should sit on top of the
-   backend without becoming a second source of truth.
-   Apps that keep their own records in the Engine use the
-   [App data API](guides/app-data-api.md).
-
-18. [Agentic loops](guides/agentic-loops.md)
-   How goal-driven and scheduled loops use context, tools, validation gates,
-   stop conditions, observations, workflow traces, and review.
-
-19. [Backend readiness](reference/backend-readiness.md)
-   What is actually built in the backend, which stores own what, which checks
-   prove it, and what still needs hardening.
-
-20. [Build goal alignment](reference/build-goal-alignment.md)
-   What is built now, what is only a spine, what still needs work, and which
-   tests/probes prove it.
-
-## Core Mental Model
-
-```text
-Tenant / Organization
-  -> Workspaces
-      -> Nodes
-          -> Sources, Signals, Claims, Facts, Memories, Workflows, Skills
-```
-
-Projects are Nodes inside a Workspace. They are not peers of Workspace.
-
-```mermaid
-flowchart TB
-  Org[Tenant / Organization<br/>governance and policy boundary]
-  Workspace[Workspace<br/>bounded operating area]
-  Project[Project Node]
-  Person[Person Node]
-  Product[Product Node]
-  Ops[Operational Node]
-  Context[Context Node]
-  Learning[Learning Node]
-
-  Org --> Workspace
-  Workspace --> Project
-  Workspace --> Person
-  Workspace --> Product
-  Workspace --> Ops
-  Workspace --> Context
-  Workspace --> Learning
-```
-
-The runtime is organized by lifecycle ownership:
-
-```mermaid
-flowchart TB
-  Gateway[Command / Query Gateway]
-  Topology[Workspace / Topology<br/>shape of the user's world]
-  Intake[Source Intake<br/>preserve evidence]
-  Signal[Signal Pipeline<br/>classify and parse]
-  Memory[Memory Core<br/>Claims, Facts, Memories, lineage]
-  Retrieval[Retrieval / Context<br/>governed context packages]
-  Pools[Active Memory Pools<br/>task-scoped working state]
-  Workflow[Workflow / Skill Runtime<br/>repeatable procedures]
-  Governance[Tool / Model Governance<br/>external actions and calls]
-  Export[Wiki / Export<br/>markdown, HTML, reports, apps]
-  Eval[Evaluation / Recovery<br/>proof and rebuilds]
-
-  Gateway --> Topology
-  Gateway --> Intake
-  Intake --> Signal
-  Signal --> Memory
-  Memory --> Retrieval
-  Retrieval --> Pools
-  Pools --> Workflow
-  Gateway --> Governance
-  Memory --> Export
-  Retrieval --> Export
-  Gateway --> Eval
-```
-
-## Store Vs Layer Vs Surface
-
-Use these terms precisely:
-
-| Term | Meaning | Examples |
+| I want to… | Follow this path | How to check the result |
 | --- | --- | --- |
-| Storage substrate | Where bytes or records physically live. | SQLite, raw artifact storage, FTS/vector indexes, cache directories, graph backends, and optional providers (S3, a Postgres build). |
-| Domain layer | The owner of lifecycle and meaning. | Topology, Memory Core, Retrieval, Workflow, Governance. |
-| Projection surface | A way humans, agents, apps, or tools see/control state. | Markdown, wiki, HTML, API, MCP, desktop app, reports, agent context packages. |
+| Run the Engine on my machine | [Local check](../GETTING_STARTED.md) | Reopen a citation and compare it with the original note. |
+| Keep a workspace | [Source or Docker quickstart](guides/quickstart.md) | Create a scoped workspace and retrieve its first source. |
+| See what happens when instructions change | [Playbook walkthrough](guides/library-walkthrough.md) | Approve an edit, move the reference and open both versions. |
+| Bring in my own work | [First workspace](guides/first-workspace-story.md) · [Imports](guides/integrations-and-imports.md) | Inspect proposed structure and the source behind each change. |
+| Build an app or agent | [Recipes](guides/recipes.md) · [API grants](guides/interfaces-and-publishing.md#api-grants-and-identity) | Check the caller, workspace and allowed operations. |
+| Operate a service | [Deployment options](guides/installation-and-deployment.md) · [Release identity](guides/versioning-and-releases.md) | Verify the running build, authentication and backup. |
 
-The same information can appear in many surfaces, but one layer owns the
-canonical lifecycle.
+## Where does a record belong?
 
-```mermaid
-flowchart LR
-  Store[(Storage substrate<br/>SQLite / artifacts / indexes / graph)]
-  Layer[Domain layer<br/>owns meaning and lifecycle]
-  Surface[Projection surface<br/>markdown / wiki / API / MCP / app]
-  Edit[Human or agent edit]
-  Review[Source package, topology change,<br/>observation, or pending Claim]
-
-  Store --> Layer
-  Layer --> Surface
-  Surface --> Edit
-  Edit --> Review
-  Review --> Layer
-```
-
-## Current Default Stores
-
-| Store | Current role |
-| --- | --- |
-| SQLite | Canonical runtime store, in the same instance as FTS5 and vectors. |
-| Raw artifact storage | Preserved files, uploads, attachments, and media evidence (the filesystem, or S3 when configured). |
-| FTS/vector/chunk indexes | Rebuildable retrieval projections. |
-| Cache directories | Rebuildable parse, embedding, and runtime acceleration. |
-| ETS and RocksDB | Triple-store mirrors of the SQLite `graph_edges` graph, which no retrieval path reads. ETS is the config default and what the Docker image and MIOSA template run; RocksDB is the dev launcher default. Mnesia is experimental (`ram_copies`) and Riak is in no build. |
-| Postgres | Optional provider for scale, wired (`OPTIMAL_STORE=postgres` at boot), replication and the NATS flows included. |
-| NATS | Provider with an adapter and a supervised JetStream client; carries the flows named in `OPTIMAL_NATS_FLOWS`, each after the Engine stored it in its store (SQLite or PostgreSQL). |
-| Valkey, DuckDB, OpenBao | Providers with an adapter, health-checked and proved by a round trip, and in the data path when configured: Valkey the rate limits and caches, DuckDB the workspace analytics, OpenBao the secret references, connector credentials (opt in) and backup transit keys. |
-| Qdrant | Serving vector search when `OPTIMAL_QDRANT_URL` is set: a projection of every embedding, each candidate read back from the canonical store, the embedded vectors as the fallback. |
-| Fractal | Declared provider with no adapter yet. |
-| Markdown/files | Human-operable projection and editing surface. |
-| HTML/wiki/API/app views | Projection and control surfaces. |
-
-One Engine instance is the default data layer: one process on one durable disk that holds every store inside it.
-
-For the four deployment modes (self-hosted embedded, self-hosted with providers, cloud providers, and MIOSA-managed), Docker guidance, hosted/local multimodal adapter options,
-and enterprise readiness checks, read
-[Installation and deployment](guides/installation-and-deployment.md).
-For the MIOSA-managed mode in full, read [MIOSA-managed Engine](guides/miosa-managed-engine.md).
-
-For S3-compatible object storage, workspace assets on a bucket, and offsite
-backups with a restore drill, read
-[Storage providers](guides/storage-providers.md).
-The provider inventory that this guide describes is served by
-`GET /api/storage/providers`.
-
-## User And Agent Flow
+The key identifies the tenant.
+An organization groups workspaces within that tenant.
+Each workspace contains nodes for the work it tracks.
+Use the IDs the server returns, even when two teams use the same display name.
 
 ```mermaid
-flowchart LR
-  Human[Human / Agent] --> Setup[Create or initiate workspace]
-  Setup --> Topology[Workspace topology]
-  Topology --> Source[Messy sources]
-  Source --> Preserve[Preserve evidence]
-  Preserve --> Classify[Classify Signal]
-  Classify --> Claim[Extract Claims]
-  Claim --> Fact[Review / promote Facts]
-  Fact --> Context[Build Context Package]
-  Context --> Pool[Work in Active Memory Pool]
-  Pool --> Observation[Record observations]
-  Observation --> Claim
-  Pool --> Workflow[Repeated work]
-  Workflow --> Skill[Workflow / Skill Package]
-  Fact --> Export[Render markdown / wiki / API views]
+flowchart TD
+  tenant["Tenant · access boundary"] --> org["Organization · business owner"]
+  org --> field["Workspace · Field operations"]
+  org --> sales["Workspace · Sales"]
+  field --> node["Operation node · Dispatch"]
+  node --> project["Project binding · dispatch"]
+  project --> personal["Private library · one principal"]
+  project --> team["Team library · granted members"]
 ```
 
-Humans and AI agents use the same backend state. They use different surfaces:
-markdown, CLI, API, MCP/tools, wiki/export, or an external app.
+The dispatch project above binds to an existing operation node.
+A binding keeps the node's type.
+A project grant allows access within that scope.
+A private library also checks the owner.
 
-## Filesystem Projection
+- [Naming and aliases](guides/naming-and-aliases.md) covers stable keys, display names and ambiguity.
+- [Switching scope](guides/scope-switching.md) explains when to change workspace, node or task.
+- [Scope and portability](guides/scope-and-portability.md) covers workspace IDs, moves, repairs and exports.
+- [Project libraries](guides/governed-library.md) covers access, source identity, revision history, review and controlled transfer.
 
-The recommended markdown projection looks like this:
+## What changed, and who decided?
 
-```text
-organization/
-  organization.yaml
-  workspaces/
-    company-os/
-      workspace.yaml
-      AGENTS.md
-      rhythm/
-      nodes/
-        project-platform-launch/
-          node.yaml
-          context.md
-          signal.md
-          sources/
-          decisions/
-          workflows/
-          exports/
-```
+A searchable source, an accepted claim and a current document answer different questions.
 
-This is how people can see and operate the system directly. The database still
-owns canonical identity, permissions, lineage, memory, retrieval, workflow, and
-audit state.
+| Question | Look at | What to verify |
+| --- | --- | --- |
+| What did someone say? | [Source and signal](concepts/signal-theory.md) | Open the original text, file or transcript. |
+| What did we accept? | [Claims, facts and reconstruction](guides/reconstructive-memory-and-optimality.md) | Check the decision, its support and when it applied. |
+| Which instructions are current? | [Change Agent and reference selection](guides/governed-library.md#follow-a-change-from-evidence-to-reference) | Check the selected revision and the history of earlier choices. |
+| What does this term mean? | [Taxonomy and ontology](guides/governed-library.md#name-the-facts-and-check-them) | Resolve a label to its term and check allowed relationships. |
+| Who owns the process? | [Knowledge graph](guides/library-walkthrough.md#record-who-owns-sign-off) | Follow the edge to the exact revision and section. |
+| What may the caller do? | [Authority](guides/optimal-authority.md) · [Project grants](guides/governed-library.md#set-up-a-project) | Check identity, operation, workspace, classification and project access. |
 
-## Scope Switching
+## What runs where?
 
 ```mermaid
-flowchart TB
-  Org[Organization<br/>governance, credentials, audit]
-  Workspace[Workspace<br/>operating area, rhythm, routing]
-  Node[Node<br/>focused context and relationships]
-  Pool[Active Memory Pool<br/>temporary task state]
-
-  Org --> Workspace
-  Workspace --> Node
-  Node --> Pool
+flowchart TD
+  inputs["Files, messages and tool results"] --> intake["Source intake and signal classification"]
+  intake --> evidence["Stored evidence"]
+  evidence --> review["Claim review"]
+  review --> facts["Accepted facts and history"]
+  evidence --> index["Text, vector and graph retrieval"]
+  facts --> index
+  index --> context["Scoped context package"]
+  context --> consumers["People, apps and agents"]
+  consumers --> observations["Observations and proposed corrections"]
+  observations --> intake
 ```
 
-Switch organization when ownership or policy changes. Switch workspace when the
-operating context changes. Switch Node when the focus changes inside a
-workspace. Open an Active Memory Pool when a bounded human/agent task starts.
+Search can return evidence while a claim is pending.
+Open the citation before acting.
+A project library uses its own review and reference history.
 
-## Naming Discipline
+| Layer | Default ownership | Read more |
+| --- | --- | --- |
+| Storage | SQLite holds local records, full-text indexes, vectors and the `graph_edges` table used by retrieval. Files hold assets. | [Storage map](architecture/STORAGE-AND-PROJECTION-MAP.md) · [Store inventory](guides/store-and-layer-reality.md) |
+| Graph mirror | Bare Mix and the release image default to ETS. The development launcher requests RocksDB and can fall back to ETS. | [Graph backends](guides/installation-and-deployment.md#graph-and-its-mirror) |
+| Domain logic | Topology owns structure. Memory Core owns claims and facts. Retrieval builds context. Workflows coordinate actions. | [Engine structure](architecture/ENGINE-STRUCTURE.md) · [Search](reference/search-architecture.md) |
+| Views | Markdown, wiki pages, APIs, tools and apps expose scoped records. | [Workspace files](guides/workspace-filesystem.md) · [Wiki](architecture/WIKI-LAYER.md) · [Packages and exports](guides/packages-and-exports.md) |
 
-Different organizations can call the same shape different things. The engine
-preserves user language as aliases while keeping canonical object types stable:
+## Guides by task
 
-```text
-node_type: project
-display_label: Initiative
-display_name: Q3 Partner Launch
-aliases: ["launch project", "partner launch", "q3 initiative"]
-```
+### Connect an app or agent
 
-If a loose name maps to more than one active object in the current scope, the
-engine asks for clarification before writing durable state.
+- [Client setup](guides/cli.md) · [Library commands and MCP tools](guides/cli.md#project-libraries) · [HTTP routes and required scopes](reference/api.md)
+- [App data API](guides/app-data-api.md) · [Chat memory](guides/chat-memory.md) · [Connectors](guides/connectors.md) · [Notion import](guides/notion-import.md)
+- [Agent operating procedure](guides/agent-cli-sop.md) · [Operating routes](guides/operating-layer.md) · [Agent loops](guides/agentic-loops.md) · [Tool selection](guides/tool-surfaces-and-loops.md)
+- [Agent hooks](reference/hooks.md) · [Session lifecycle](reference/session-lifecycle.md) · [Interfaces and publishing](guides/interfaces-and-publishing.md)
 
-## Canonical Docs
+### Run and recover a deployment
 
-### Use And Operation
+- [Sizing and presets](guides/sizing-and-presets.md) · [MIOSA-managed Engine](guides/miosa-managed-engine.md) · [Storage providers](guides/storage-providers.md) · [PostgreSQL](guides/postgres-provider.md)
+- [Backup and restore](guides/installation-and-deployment.md#backup-and-restore) · [Replication](guides/replication.md) · [Erasure and retention](guides/erasure-and-retention.md)
+- [Operating specification](reference/operations-spec.md) · [Failure modes](concepts/failure-modes.md) · [Viability checks](guides/viability.md) · [Benchmark protocol](guides/BENCHMARKING.md)
 
-- [Roadmap](ROADMAP.md)
-- [Getting started](guides/getting-started.md)
-- [Workspace filesystem](guides/workspace-filesystem.md)
-- [Scope switching](guides/scope-switching.md)
-- [Naming and aliases](guides/naming-and-aliases.md)
-- [Packages and exports](guides/packages-and-exports.md)
-- [Agent and CLI SOP](guides/agent-cli-sop.md)
-- [Mix tasks](guides/mix-tasks.md)
-- [Writing guide](guides/writing-guide.md)
+### Work on the Engine
 
-### Architecture
+- [Developer setup](guides/getting-started.md) · [Mix tasks](guides/mix-tasks.md) · [Contributor guide](../CONTRIBUTING.md) · [Agent boot instructions](../AGENTS.md)
+- [Data model](reference/data-model.md) · [Component map](reference/components.md) · [Workspace architecture](architecture/WORKSPACE.md) · [Node template](reference/node-template.md)
+- [Storage capabilities](architecture/STORAGE-CAPABILITIES-AND-WORKSPACE-FLOW.md) · [Multimodal evidence](architecture/DATA-ANATOMY-AND-MULTIMODALITY.md) · [Extraction tools](reference/multimodal-open-source-stack.md)
+- [Vocabulary](reference/vocabulary.md) · [Writing guide](guides/writing-guide.md) · [Roadmap](ROADMAP.md) · [Readiness](reference/backend-readiness.md) · [Build goals](reference/build-goal-alignment.md)
 
-- [Engine structure](architecture/ENGINE-STRUCTURE.md)
-- [Storage and projection map](architecture/STORAGE-AND-PROJECTION-MAP.md)
-- [Storage capabilities and workspace flow](architecture/STORAGE-CAPABILITIES-AND-WORKSPACE-FLOW.md)
-- [Workspace architecture](architecture/WORKSPACE.md)
-- [Wiki layer](architecture/WIKI-LAYER.md)
+## Verify the documentation
 
-### Reference
-
-- [Build goal alignment](reference/build-goal-alignment.md)
-- [Data model](reference/data-model.md)
-- [Component map](reference/components.md)
-- [Multimodal open-source stack](reference/multimodal-open-source-stack.md)
-- [Search architecture](reference/search-architecture.md)
-- [Operations spec](reference/operations-spec.md)
-- [Agent hooks](reference/hooks.md)
-- [Session lifecycle](reference/session-lifecycle.md)
-- [Node template](reference/node-template.md)
-- [Vocabulary](reference/vocabulary.md)
-
-### Concepts
-
-- [Signal theory](concepts/signal-theory.md)
-- [Failure modes](concepts/failure-modes.md)
-
-## Documentation Rule
-
-The registry explicitly includes historical reviews alongside current contracts and explanatory references.
-Historical evidence may inform a review but cannot override current normative state.
-The structural validator checks declared authority; it does not decide whether every sentence in a reference is semantically current.
-Reviewers must compare architectural claims with code, tests, and build-specific evidence.
-
-## Verification
+The [authority registry](../agent-authority.json) identifies the owner of each contract and marks references and historical material.
+The [control plane checks](guides/agent-control-plane.md) validate this structure.
+Use the running build, tests and source to verify behavior.
 
 ```bash
 python3 scripts/agent_control_plane.py
 python3 -m unittest discover -s scripts/tests -p 'test_agent_control_plane.py'
 ```
-
-For live Engine diagnostics use `/api/health` and `/api/stores/audit`.
-For fixture-writing backend probes use the [isolated verification recipe](guides/installation-and-deployment.md#isolated-fixture-verification).
-Consult [release identity](guides/versioning-and-releases.md) before attributing a result to a build.

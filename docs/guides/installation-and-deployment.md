@@ -370,17 +370,21 @@ Run:
 ```bash
 git clone https://github.com/Miosa-osa/OptimalEngine.git
 cd OptimalEngine
-brew install snappy
-make install
+export OPTIMAL_ENGINE_ROOT="$PWD/.optimal/workspaces"
+mkdir -p "$OPTIMAL_ENGINE_ROOT"
 make bootstrap
 make dev
 ```
 
 `make dev` runs `scripts/run-engine.sh`.
-The launcher starts the HTTP API, uses the repo checkout as the runtime root, and creates `.optimal/connector_key` when `CONNECTOR_KEY` is not already set.
+The launcher starts the HTTP API and creates `.optimal/connector_key` if `CONNECTOR_KEY` is unset.
+The example sets the workspace root for both bootstrap and the launcher.
+Without that override, `scripts/run-engine.sh` uses the `workspaces` directory beside the checkout.
+The database and cache default to `.optimal/` inside the checkout.
 The generated key and `.optimal/` runtime files are local machine state, not repository content.
 
-Verify:
+Check from a second terminal in trusted local mode.
+A new store may report `no_verified_backup` until an authorized operator [creates and verifies a backup](quickstart.md#verify-a-backup).
 
 ```bash
 curl http://localhost:4200/api/health

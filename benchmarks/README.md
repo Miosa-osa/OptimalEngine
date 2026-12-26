@@ -1,5 +1,8 @@
 # Optimal Engine Benchmarks
 
+Read the [recorded results](RESULTS.md) for question and evidence counts, latency, failed requests and the limits of each run.
+Use the [benchmark standard](../docs/guides/BENCHMARKING.md) to design a comparable evaluation.
+
 ## Run the complete release scorecard
 
 ```bash

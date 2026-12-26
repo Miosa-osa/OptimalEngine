@@ -7,7 +7,9 @@ Start here:
 - `BOOT.md` - quick human and agent setup path.
 - `OPTIONS.md` - supported CLI, environment, graph backend, and embedding options.
 - `SYSTEM.md` - system map, layer ownership, and BusinessOS boundary.
-- `docs/guides/getting-started.md` - local setup.
+- [Local check](GETTING_STARTED.md) and [authenticated quickstart](docs/guides/quickstart.md) - capture, search and reopen the exact citation.
+- [Project walkthrough](docs/guides/library-walkthrough.md) - project grants, Change Agent, review, reference selection and an evidence-backed graph.
+- [Developer setup](docs/guides/getting-started.md) - native tasks and file projections.
 - `docs/guides/installation-and-deployment.md` - install and deploy path.
 - `docs/guides/store-and-layer-reality.md` - stores and layer ownership.
 - `docs/guides/agent-cli-sop.md` - agent CLI operating procedure.

@@ -5,6 +5,8 @@ For example, a dispatcher can dictate a change to the night shift checklist, see
 The receiving team gets its own history.
 The sender keeps the evidence, rejected drafts and original.
 
+[Run a worked example](library-walkthrough.md) · [CLI and MCP commands](cli.md#project-libraries) · [HTTP reference](../reference/api.md) · [Operations and recovery](#operate-and-recover)
+
 ## Find the right Engine first
 
 1. In Desktop, distinguish the active workspace from the inventory on this computer.
@@ -46,6 +48,13 @@ The following is an example for an empty test organization.
 Use existing identities when present and substitute the actual returned IDs for every placeholder.
 Keep personal credentials in a protected file or a secret store.
 
+Check the issuing key before creating the editor.
+The example assumes a workspace classified `internal` and an issuer authorized to grant that label.
+A local `mix optimal.auth mint` key with `*` operation scope alone cannot issue the illustrated label grant.
+The server may return HTTP 403 with `allowed_security_labels_exceeds_minter`.
+Use an authorized issuer for that workspace.
+The [disposable example](library-walkthrough.md#start-a-disposable-engine) sets up its own isolated issuer.
+
 | Caller | API operation | Example body |
 | --- | --- | --- |
 | Operator | `POST /api/workspaces` | `{"slug":"field","name":"Field operations"}` |
@@ -69,7 +78,7 @@ The [API grant guide](interfaces-and-publishing.md#api-grants-and-identity) cove
 
 ## Find a project
 
-Run `bin/optimal library projects --workspace default:field` or call `library_projects` over MCP.
+Run `apps/cli/optimal library projects --workspace default:field` or call `library_projects` over MCP.
 The HTTP equivalent is `GET /api/library/projects?workspace=default:field&visibility=private`.
 A page contains up to 50 readable project slugs and a `next` value to pass as `after` until it is null.
 An empty project appears as soon as the administrator grants access.
@@ -174,11 +183,15 @@ optimal library open REVISION_ID --section 1 --workspace default:field --project
 optimal library history DOCUMENT_ID --workspace default:field --project dispatch
 ```
 
+These examples use the installed HTTP client.
+From the checkout use `apps/cli/optimal` in its place.
 The CLI, scoped MCP tools, browser and importer use the same library API.
 The [executable cross-Engine walkthrough](../../benchmarks/scripts/library_acceptance.py) shows the HTTP requests with synthetic data.
 Run it only against disposable stores.
 
 ## Name the facts and check them
+
+The [worked graph example](library-walkthrough.md#record-who-owns-sign-off) defines terms, checks the allowed relationship and follows the recorded fact to one exact section.
 
 Create a term for the dispatch team and another for the handoff process.
 Give each a stable key, type, preferred label and definition.

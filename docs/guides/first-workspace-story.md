@@ -121,7 +121,7 @@ Use this when the user already knows the starting Nodes.
 mix optimal.setup my-workspace \
   --node project:launch:"Launch" \
   --node person:client-lead:"Client Lead" \
-  --node operational:client-onboarding:"Client Onboarding"
+  --node operation:client-onboarding:"Client Onboarding"
 ```
 
 ### 3. Existing Wiki Or Folder

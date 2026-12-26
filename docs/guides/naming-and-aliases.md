@@ -1,11 +1,7 @@
-# Naming And Aliases
+# Naming and aliases
 
-Optimal Engine has canonical internal terms, but users and organizations will
-use their own language. The engine should preserve user language while mapping
-it to stable objects.
-
-The goal is not to force everyone to speak the same way. The goal is to prevent
-names from becoming routing noise.
+Use the names people recognize and keep IDs stable when those names change.
+Resolve names inside the authorized workspace before acting.
 
 ## Canonical Terms
 
@@ -13,10 +9,11 @@ Use these terms in engine internals and public docs:
 
 | Canonical term | Meaning |
 | --- | --- |
-| Organization | Governance boundary for a person, team, company, tenant, or deployment. |
+| Tenant | Access boundary derived from the authenticated identity. |
+| Organization | Business identity inside a tenant. An organization groups workspaces. |
 | Workspace | Bounded operating area inside an organization. |
 | Node | Governed unit of context, purpose, relationships, state, and activity. |
-| Node Type | The category of a Node, such as project, person, product, operational, context, learning. |
+| Node Type | The category of a Node, such as `project`, `person`, `product`, `operation`, `context` or `learning`. |
 | Source Package | Preserved evidence before interpretation. |
 | Signal | Classified interpretation of source material. |
 | Claim | Unaccepted assertion extracted from a source or observation. |
@@ -25,6 +22,25 @@ Use these terms in engine internals and public docs:
 | Context Package | Authorized context bundle for a query or task. |
 | Active Memory Pool | Task-scoped working memory. |
 | Skill Package | Governed reusable procedure. |
+
+## Project library names
+
+Suppose the workspace is `default:field` and the node is an operation named “Dispatch”.
+The project binding uses the exact node slug `dispatch` and its returned node ID.
+Preserve the node kind.
+Use returned IDs throughout the [worked example](library-walkthrough.md).
+
+| Value | Use | Keep stable when |
+| --- | --- | --- |
+| `dispatch` | Project slug matching the node slug | The display name changes. |
+| `scheduling` | Term key of type `team` | Someone adds “Night crew” as an alias. |
+| `manual:handoff` | Source identifier under a given origin | The same source moves to a different directory. |
+| Document ID | Read the history of the playbook | A new revision becomes current. |
+| Revision ID and section | Cite the exact instructions | A later correction changes the wording. |
+
+Library project slugs use 1 to 96 lowercase ASCII letters or digits, with single hyphens between groups.
+Look up the [project and visibility](governed-library.md#find-a-project) before resolving local aliases.
+The same word in another project can have a different meaning.
 
 ## Projects Are Optional Nodes
 

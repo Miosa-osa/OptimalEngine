@@ -1,49 +1,56 @@
-# Quickstart: The Engine On Its Own
+# Run an authenticated Engine
 
 Save a note about a supplier renewal, ask what still needs review, then open the original note to check the answer.
 The exercise runs on one machine with no hosted account.
 Use a fresh checkout and local data volume for these examples.
 
-You will end with:
+This path uses an operator key with broad permissions on a fresh test store.
+For a shared server use [scoped credentials](interfaces-and-publishing.md#api-grants-and-identity).
+For a project library, follow the [separate walkthrough](library-walkthrough.md) with an authorized label issuer and a registered user.
 
-```text
-a running Engine on http://127.0.0.1:4200
-an API key that the Engine uses to identify and scope every request
-a workspace with one stored source
-a search result and a cited read of that source
-```
+Need a one-command check instead?
+[Run the sample](../../GETTING_STARTED.md#run-the-local-check) and inspect the saved response.
 
-## 1. Run the Engine
+## 1. Choose a way to run the Engine
 
-### Option A: from a checkout
+### Option A. Build from a checkout
 
-Requirements: Erlang/OTP 27 or newer but not 28.0 to 28.2 (their runtime can crash the whole VM; use 28.3 or later), Elixir `~> 1.17`, git, a C toolchain for the SQLite NIF, and Snappy when you want the RocksDB knowledge backend.
+Use the [source prerequisites](../../GETTING_STARTED.md#build-tools).
+Start in a fresh shell on a machine where loopback port 4200 is free.
+If you already have the intended checkout, skip the clone and run `mix deps.get` from its root.
 
 ```bash
 git clone https://github.com/Miosa-osa/OptimalEngine.git
 cd OptimalEngine
+cat engine-contract.json
 mix deps.get
 ```
 
-Mint the first key before the server starts, so the key is written to the store the server will open.
-The token is printed once; store it in a secret manager or an environment variable.
+The clone follows `main`.
+If you need a feature from a review branch, select that revision before continuing.
+
+Mint the first key before the server starts.
+It must use the same database as the server.
+Store the one-time token in a secret manager and keep it out of shell history.
 
 ```bash
-mix optimal.auth mint --name "root" --workspace '*'
+export OPTIMAL_ENGINE_ROOT="$PWD/.optimal/workspaces"
+mkdir -p "$OPTIMAL_ENGINE_ROOT"
+mix optimal.auth mint --name "quickstart" --workspace '*'
 ```
 
-Start the Engine with the API enabled:
+Start the Engine in the same terminal.
 
 ```bash
-OPTIMAL_API_ENABLED=true OPTIMAL_AUTH_REQUIRED=true mix run --no-halt
+OPTIMAL_API_INTERFACE=127.0.0.1 OPTIMAL_API_ENABLED=true OPTIMAL_AUTH_REQUIRED=true mix run --no-halt
 ```
 
-Paths default to `.optimal/` beside the checkout: the SQLite store at `.optimal/index.db`, the cache at `.optimal/cache`, and workspace files under `.optimal/workspaces`.
-Set `OPTIMAL_ENGINE_ROOT`, `OPTIMAL_ENGINE_DB`, `OPTIMAL_ENGINE_CACHE`, and `OPTIMAL_API_PORT` to move them, which is what a packaged or container deployment does.
-See [installation and deployment](installation-and-deployment.md) for the four deployment modes.
+This example keeps the database in `.optimal/index.db`, the cache in `.optimal/cache` and workspace files under `.optimal/workspaces`.
+Use `OPTIMAL_ENGINE_DB`, `OPTIMAL_ENGINE_CACHE` and `OPTIMAL_API_PORT` to override those defaults.
+[Deployment options](installation-and-deployment.md) cover other layouts.
 
 Leave that process running.
-In a second terminal in the checkout, enter the key you minted when prompted.
+In a second terminal in the checkout, use Bash or Zsh and paste the key at the hidden prompt.
 
 ```bash
 printf 'Engine API key (input hidden) '
@@ -52,7 +59,7 @@ echo
 export OPTIMAL_ENGINE_API_KEY
 ```
 
-### Option B: from the release image
+### Option B. Run a release image
 
 For this option, run the following commands from the repository root with Docker and OpenSSL installed.
 The image runs as a non-root user and stores its data on a named volume.
@@ -109,7 +116,7 @@ export OPTIMAL_ENGINE_API_KEY
 
 Reuse the same volume and environment file when replacing the container.
 
-## 2. Point The Client At The Engine
+## 2. Connect the client
 
 `optimal` is the client CLI at [apps/cli/optimal](../../apps/cli/optimal), and `oe` is the same program under another name.
 It needs only `sh`, `curl`, and `awk`, so it runs anywhere the Engine does.
@@ -119,14 +126,17 @@ It never prints the key and never puts it in a process list.
 export OPTIMAL_ENGINE_URL=http://127.0.0.1:4200
 apps/cli/optimal --version
 apps/cli/optimal doctor
+apps/cli/optimal whoami
+apps/cli/optimal version --field engine.version
 ```
 
 `doctor` reports where each setting came from and whether the Engine answers.
-A profile file at `~/.config/optimal/profile` holds the same three settings for later sessions; see the [client CLI and MCP guide](cli.md).
+To save your connection settings for later sessions, follow the [client CLI and MCP guide](cli.md#configure).
 
-## 3. Create A Workspace
+## 3. Create a workspace
 
-A workspace is one walled section of the Engine: its own nodes, signals, memories, loops, and rhythm.
+A workspace groups the nodes, signals and memories for one area of work.
+Use its full ID in the commands that follow.
 
 ```bash
 workspace=$(apps/cli/optimal api POST /api/workspaces '{"slug":"personal","name":"Personal Brain"}' --field id)
@@ -138,20 +148,21 @@ Keep this shell open for the remaining steps.
 The server adds the tenant to the slug `personal`, so the workspace ID on a fresh default installation is `default:personal`.
 If the workspace already exists, run `apps/cli/optimal workspaces` and set `workspace` to the full ID shown for your workspace.
 
-## 4. Store A Source
+## 4. Store a source
 
 Ingest keeps the source text and the structured signal the Engine derived from it.
 
 ```bash
-signal=$(apps/cli/optimal capture "Renewal call with the supplier moved to the 14th; the contract review is still open." "${workspace:?Set the workspace ID first}" --title "Supplier renewal call" --field signal_id)
+signal=$(apps/cli/optimal capture "Renewal call with the supplier moved to the 14th. The contract review is still open." "${workspace:?Set the workspace ID first}" --title "Supplier renewal call" --field signal_id)
 printf 'Signal ID: %s\n' "$signal"
 ```
 
 The CLI saves the returned signal ID in `$signal` so you can reopen the exact note later.
 You can search the note immediately.
-Any proposed claim stays pending until someone with review access approves or rejects it.
+The search hit identifies a source.
+The [claim review policy](reconstructive-memory-and-optimality.md) determines what becomes an accepted fact.
 
-## 5. Retrieve With Citations
+## 5. Check the citation
 
 ```bash
 apps/cli/optimal search "supplier renewal" "$workspace" --mode lexical
@@ -168,7 +179,7 @@ Without it, you may get a generated summary.
 `assemble` shows the reviewed context available to an agent in this workspace.
 Its source list can be empty until someone promotes the claims.
 
-## 6. Confirm What You Are Running
+## 6. Check the running build
 
 ```bash
 apps/cli/optimal version
@@ -176,7 +187,32 @@ apps/cli/optimal status
 ```
 
 `version` shows the running Engine’s application version, release channel, git commit, build time, API version and expected migration.
-Run the conformance checks using the same option you chose in step 1.
+Compare `engine.git_sha` and `engine.capabilities` with the checkout you intend to use.
+The client version alone describes the executable on your machine.
+
+## Verify a backup
+
+A fresh Engine can pass `status` while `GET /api/stores/audit` returns HTTP 503.
+Read the failing check.
+If it is `verified_backup` with `no_verified_backup`, the server needs a verified database backup.
+
+On this test store, use the operator's `admin` permission to make one.
+
+```bash
+apps/cli/optimal backup --field integrity_status
+apps/cli/optimal api GET /api/stores/audit --field ok
+```
+
+Expect `verified` and then `true`.
+Other failures need their own investigation.
+The database backup excludes filesystem assets.
+See [backup and restore](installation-and-deployment.md#backup-and-restore) for a complete recovery plan.
+
+## Optional conformance checks
+
+Only run these checks against a disposable store.
+They create temporary workspaces and an API key.
+Use the option from step 1.
 
 ```bash
 # Option A, from the checkout
@@ -196,10 +232,18 @@ The checkout also checks the repository’s API reference and runs a separate pr
 The packaged command reports the reference check as skipped because it has no checkout.
 See [release identity](versioning-and-releases.md) for the identity it compares against.
 
-## Where To Go Next
+## Finish the session
+
+For a source process, interrupt the foreground server in its own terminal.
+For Docker, use `docker stop optimal-engine` and `docker start optimal-engine` to resume with the same volume.
+Run `unset OPTIMAL_ENGINE_API_KEY` in the client shell after saving the key securely.
+Clearing a local variable leaves the key valid on the server.
+
+## Where to go next
 
 | Goal | Read |
 | --- | --- |
+| Project grants, Change Agent and historical citations | [Playbook walkthrough](library-walkthrough.md) |
 | Every client command | [Client CLI and MCP server](cli.md) |
 | A first real workspace, end to end | [First workspace story](first-workspace-story.md) |
 | Sizes, when to grow, and use-case presets | [Sizes and presets](sizing-and-presets.md) |

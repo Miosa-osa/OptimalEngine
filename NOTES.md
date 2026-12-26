@@ -234,6 +234,14 @@ The Docker image starts the store before the operator mints a key through the ru
 The probe uses a separate read-only key.
 Leave the runtime channel unset in the image so the compiled channel survives an ordinary container start.
 
+## Documentation checks
+
+Use `operation` as the node kind when creating a recurring process.
+A verified backup is a separate storage audit check on a new authenticated store.
+The playbook walkthrough starts with a labeled grant issuer because an operator with broad operation scopes can still lack permission to issue an internal label.
+A docs build must include a pre-rendered `index.html` that serves the guide directory without JavaScript.
+Pin review builds to a published commit with `VITE_DOCS_REF`.
+
 ## Interactive retrieval under model load
 
 Optional intent expansion uses a 200 ms availability probe and an 800 ms generation deadline, capped by the configured model timeout.

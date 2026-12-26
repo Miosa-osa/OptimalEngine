@@ -142,7 +142,11 @@ The matched answer-and-judge score remains unrun for this pipeline and must not 
 
 The Candidate Portfolio replaces exclusive routing with a 70% primary result budget and a 30% complementary evidence budget.
 Its adapters are tenant and workspace scoped before selection, and it combines adapter ranks rather than comparing raw cosine scores from different representations.
-The complete 1,540-question run reached 87.130% evidence recall and 96.094% question recall, compared with 85.944% and 94.661% for routed retrieval.
+The run processed 1,540 questions.
+Four had no labeled evidence, leaving 1,536 scorable questions.
+The portfolio found 2,058 of 2,362 labeled items (87.130%) and covered 1,476 of 1,536 scorable questions (96.094%).
+Routed retrieval scored 85.944% and 94.661% respectively.
+[Recalculate both denominators](../RESULTS.md#check-the-counts) from the saved rows.
 It recovered 28 additional evidence addresses and 22 additional covered questions, with P50 452.9 ms, P95 665.5 ms, and P99 818.4 ms.
 Categories 1, 3, and 4 improved on both recall measures.
 Category 2 temporal evidence recall declined from 92.800% to 92.000% even though question recall rose from 94.393% to 94.704%, so portfolio mode remains explicit until the temporal evidence-set ranker removes that regression.
