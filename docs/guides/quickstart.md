@@ -89,12 +89,17 @@ mkdir -p ~/.optimal-engine && chmod 700 ~/.optimal-engine
 ```
 
 Start the Engine on loopback.
+This example enables Erlang distribution inside the container for the `rpc` command in the next step.
+Docker passes a new cookie to the container and its `docker exec` processes.
+Only the HTTP port is published.
+For a deployment that only uses HTTP and local maintenance, leave [distribution disabled](versioning-and-releases.md#erlang-distribution).
 Wait for `docker ps` to show `healthy` before minting the operator key.
 
 ```bash
-docker run -d --name optimal-engine -p 127.0.0.1:4200:4200 \
+RELEASE_COOKIE="$(openssl rand -hex 32)" docker run -d --name optimal-engine -p 127.0.0.1:4200:4200 \
   -v optimal-quickstart:/data \
   --env-file ~/.optimal-engine/quickstart.env \
+  -e RELEASE_DISTRIBUTION=sname -e RELEASE_COOKIE \
   -e OPTIMAL_AUTH_REQUIRED=true \
   optimal-engine:quickstart
 docker ps --filter name=optimal-engine

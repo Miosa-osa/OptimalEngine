@@ -118,7 +118,8 @@ A row left under `default` in a workspace that is registered afterwards is taken
 ### Rows written before 0.3.8
 
 Before 0.3.8 a context was filed under the tenant of its workspace row, so what a tenant's key wrote under a bare id was labelled `default` and its own reads do not see it.
-`DataSteward.relabel_bare_scope/2` gives the tenant those rows back, in one transaction:
+`DataSteward.relabel_bare_scope/2` gives the tenant those rows back in one transaction.
+This command requires [Erlang distribution](versioning-and-releases.md#erlang-distribution) on the target Engine and a matching operator cookie.
 
 ```
 bin/optimal rpc 'OptimalEngine.DataSteward.relabel_bare_scope("shared-notes", tenant_id: "acme", actor_id: "user:ops")'

@@ -265,8 +265,8 @@ ENV OPTIMAL_ENGINE_ROOT=/data \
 # Secrets are environment-only and carry no value in the image:
 #   OPTIMAL_AUTHORITY_KEY   wraps the authority signing keys
 #   CONNECTOR_KEY           encrypts connector credentials
-#   RELEASE_COOKIE          Erlang distribution cookie; the release writes a
-#                           random one at build time, shared only when set
+#   RELEASE_COOKIE          private cookie required for name or sname mode
+# By default RELEASE_DISTRIBUTION=none. HTTP and maintenance still work.
 #   OPTIMAL_ENGINE_API_KEY  an Engine API key, used by the health check below
 # The health check reads /api/health, which is authenticated whenever
 # OPTIMAL_AUTH_REQUIRED is true. Set OPTIMAL_ENGINE_API_KEY to a key scoped to

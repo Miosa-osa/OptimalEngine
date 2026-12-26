@@ -254,3 +254,9 @@ Check the data model against the migrated schema when adding tables or linking n
 Optional intent expansion uses a 200 ms availability probe and an 800 ms generation deadline, capped by the configured model timeout.
 A slow response falls back to the original query so retrieval can proceed.
 A failed short probe must not suppress a longer check or a check against another host.
+
+## Packaged Engine startup
+
+The release environment hook runs before Mix reads the cookie bundled in the public archive.
+It defaults to a standalone node and checks for an operator-supplied cookie when distribution is enabled.
+The Docker quickstart explicitly enables short names for its local RPC step.

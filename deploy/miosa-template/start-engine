@@ -5,7 +5,6 @@
 # uses the same file.
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 export LD_LIBRARY_PATH="$ROOT/libextra${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export RELEASE_COOKIE="${RELEASE_COOKIE:-optimal_engine_sandbox}"
 export OPTIMAL_API_ENABLED="${OPTIMAL_API_ENABLED:-true}"
 export OPTIMAL_API_INTERFACE="${OPTIMAL_API_INTERFACE:-0.0.0.0}"
 export OPTIMAL_API_PORT="${OPTIMAL_API_PORT:-4200}"

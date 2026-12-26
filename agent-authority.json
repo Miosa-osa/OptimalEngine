@@ -109,7 +109,7 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 4,
+      "version": 5,
       "effective": "2026-12-26",
       "owns": []
     },
@@ -682,7 +682,7 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
+      "version": 3,
       "effective": "2026-12-26",
       "owns": [],
       "check_references": true
@@ -761,8 +761,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-10-18",
+      "version": 2,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -805,7 +805,7 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 5,
+      "version": 6,
       "effective": "2026-12-26",
       "owns": [],
       "check_references": true

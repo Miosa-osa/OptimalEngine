@@ -118,6 +118,26 @@ The test directory stays on disk.
 Dispose of it once you have finished reviewing the run.
 For a persistent installation, keep the keys in a secret manager, restrict access and follow the [backup and restore procedure](installation-and-deployment.md#backup-and-restore).
 
+## Erlang distribution
+
+Starting with 0.6.0, standalone releases and containers default to `RELEASE_DISTRIBUTION=none`.
+The HTTP API and `bin/optimal maintenance` work in this mode.
+Use your process manager to stop or restart the service.
+
+If you use `bin/optimal rpc`, remote shells or clustering, configure both settings before upgrading.
+
+1. Set `RELEASE_DISTRIBUTION` to `sname` for short hostnames or `name` for fully qualified names.
+2. Set `RELEASE_COOKIE` to a private value from your secret manager.
+   Generate a fresh one with `openssl rand -hex 32` and share it only with authorized nodes and administration processes.
+3. Restrict distribution traffic to the trusted network and keep distribution ports off the public internet.
+   The cookie does not encrypt node traffic.
+   Configure TLS for connections between hosts using the [Erlang distribution security guidance](https://www.erlang.org/doc/system/distributed.html#security).
+
+The launcher rejects networked mode without an operator cookie or with the former sandbox default.
+The cookie in a downloadable archive is public.
+An Engine HTTP API key controls HTTP access separately.
+See the [Docker quickstart](quickstart.md#option-b-run-a-release-image) for a single-container RPC example.
+
 ## Release channels
 
 The Engine reports its channel in `GET /api/version` under `engine.release_channel`.
