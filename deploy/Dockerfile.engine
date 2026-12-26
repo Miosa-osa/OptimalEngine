@@ -250,7 +250,9 @@ EXPOSE 4200
 # process heaps, which is customer data, in the working directory.
 # Leave OPTIMAL_RELEASE_CHANNEL unset here. The binary carries the build
 # channel, and only an explicit operator override should take precedence.
-ENV OPTIMAL_ENGINE_ROOT=/data \
+# Keep non-ASCII workspace filenames intact when Erlang lists a directory.
+ENV LANG=C.UTF-8 \
+    OPTIMAL_ENGINE_ROOT=/data \
     OPTIMAL_ENGINE_DB=/data/.optimal/index.db \
     OPTIMAL_ENGINE_CACHE=/data/.optimal/cache \
     OPTIMAL_ENGINE_TOPOLOGY=/data/.optimal/config.yaml \
@@ -261,6 +263,8 @@ ENV OPTIMAL_ENGINE_ROOT=/data \
     OPTIMAL_API_INTERFACE=0.0.0.0 \
     OPTIMAL_AUTH_REQUIRED=true \
     ERL_CRASH_DUMP_SECONDS=0
+
+RUN ["/app/bin/optimal", "eval", ":utf8 = :file.native_name_encoding()"]
 
 # Secrets are environment-only and carry no value in the image:
 #   OPTIMAL_AUTHORITY_KEY   wraps the authority signing keys
