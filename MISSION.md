@@ -1,6 +1,6 @@
 # Optimal Engine mission
 
-Give people, applications and AI agents one source of truth for data and knowledge across organizations.
+Give any application a governed data layer so people and AI agents can work from one source of truth across organizations.
 Optimal Engine powers MIOSA and supports independent deployments on a laptop, private servers or a team's own cloud.
 
 Applications store records and transactions alongside the sources, decisions and relationships that explain how a business operates.

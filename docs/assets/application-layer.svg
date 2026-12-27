@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="572" height="420" viewBox="0 0 572 420" role="img" aria-labelledby="title desc">
+  <title id="title">Three interfaces share one delivery record</title>
+  <desc id="desc">The dashboard reads team deliveries. The driver updates assigned deliveries. The assistant can only read that driver’s deliveries. The application server signs users in, applies business rules and selects a scoped key. Optimal Engine checks each request against its workspace, collection, operation and configured owner scope.</desc>
+  <defs>
+    <linearGradient id="base" x2=".75" y2="1">
+      <stop stop-color="#142740"/><stop offset="1" stop-color="#0a101b"/>
+    </linearGradient>
+    <linearGradient id="panel" x2="0" y2="1">
+      <stop stop-color="#213651"/><stop offset="1" stop-color="#15253a"/>
+    </linearGradient>
+    <pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r="0.85" fill="#a3c7ff" opacity=".15"/>
+    </pattern>
+  </defs>
+  <rect width="572" height="420" rx="18" fill="url(#base)"/>
+  <rect width="572" height="420" rx="18" fill="url(#grid)"/>
+  <g stroke="#89b6ed" stroke-width="2" fill="none">
+    <path d="M104 132v30m182-30v30m182-30v30M286 245v32"/>
+  </g>
+  <g stroke="#496789" fill="url(#panel)">
+    <rect x="20" y="20" width="168" height="112" rx="12"/>
+    <rect x="202" y="20" width="168" height="112" rx="12"/>
+    <rect x="384" y="20" width="168" height="112" rx="12"/>
+    <rect x="20" y="162" width="532" height="83" rx="12"/>
+  </g>
+  <g fill="none" stroke="#acd0fc" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="89" y="37" width="30" height="23" rx="3"/>
+    <path d="M89 44h30m-20 0v16"/>
+    <rect x="277" y="34" width="18" height="29" rx="3"/>
+    <path d="M284 58h4"/>
+    <path d="M457 37h22q4 0 4 4v13q0 4-4 4h-13l-8 6v-6h-1q-4 0-4-4V41q0-4 4-4z"/>
+    <path d="M462 48h.1m5.9 0h.1m5.9 0h.1" stroke-width="3.5"/>
+  </g>
+  <g font-family="Helvetica Neue, Arial, sans-serif" fill="#f3f7ff" text-anchor="middle">
+    <g font-weight="600" font-size="22">
+      <text x="104" y="88">Dashboard</text>
+      <text x="286" y="88">Driver app</text>
+      <text x="468" y="88">AI assistant</text>
+      <text x="286" y="196">Your application server</text>
+    </g>
+    <g fill="#bed6f4" font-size="19">
+      <text x="104" y="114">View deliveries</text>
+      <text x="286" y="114">Mark delivered</text>
+      <text x="468" y="114">Check status</text>
+      <text x="286" y="224">Sign-in · Business rules · Scoped keys</text>
+    </g>
+    <rect x="20" y="277" width="532" height="123" rx="12" fill="#102e33" stroke="#447570"/>
+    <path d="M286 256l7 3v5c0 5-3 9-7 11-4-2-7-6-7-11v-5z" fill="#112f35" stroke="#74dfca" stroke-width="1.8"/>
+    <text x="286" y="311" font-size="24" font-weight="600" fill="#94efda">Optimal Engine</text>
+    <text x="286" y="339" font-size="19" fill="#cdf2eb">Workspace · Collection · Operation · Owner</text>
+    <path d="M44 353h484" stroke="#355658"/>
+    <text x="44" y="383" font-size="21" font-weight="500" text-anchor="start">Delivery D42</text>
+    <text x="526" y="383" font-size="21" font-weight="500" text-anchor="end" fill="#94efda">Delivered</text>
+  </g>
+</svg>

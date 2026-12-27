@@ -267,3 +267,11 @@ The repository overview, documentation index and Engine structure guide use PNG 
 GitHub clients without a diagram renderer otherwise show readers the source code.
 Keep the SVG sources beside the PNGs in `docs/assets` and export at twice the source dimensions with `rsvg-convert -z 2`.
 The multiple-organization example uses an organization-scoped Engine and distinct workspace IDs, even when the workspace names match.
+
+## Application interfaces and data access
+
+The delivery example in [Two organizations in one Engine](docs/guides/multiple-organizations.md) exercises the HTTP requests behind three interfaces with separate data keys.
+Keep the distinction between record access and field-level business rules visible in examples.
+The Engine checks workspace, collection, operation and configured owner access.
+The application server constrains the fields and transitions it exposes to a caller.
+A data key cannot open a project library.

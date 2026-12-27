@@ -28,6 +28,7 @@
       links: [
         ['HTTP API reference', 'docs/reference/api.md', 'routes endpoints REST'],
         ['CLI and MCP tools', 'docs/guides/cli.md', 'client agent command line'],
+        ['One delivery, three interfaces', 'docs/guides/multiple-organizations.md#one-delivery-three-interfaces', 'web mobile app assistant data layer grants permissions dashboard driver workspace multi tenant organizations governance'],
         ['App data API', 'docs/guides/app-data-api.md', 'application database schema collections transactions files change feed'],
         ['Authentication and permissions', 'docs/guides/interfaces-and-publishing.md#api-grants-and-identity', 'keys api key security access grants scopes labels'],
       ],
@@ -74,13 +75,13 @@
 </script>
 
 <svelte:head>
-  <title>Optimal Engine documentation</title>
+  <title>Optimal Engine docs | A governed data layer for your apps</title>
 </svelte:head>
 
 <section class="hero" aria-labelledby="intro">
   <div>
-    <h1 id="intro">One source of truth<br />for your data.</h1>
-    <p>Optimal Engine connects application records, evidence and decisions across organizations. People and AI agents can check the source behind each answer. Run it on MIOSA or host it yourself.</p>
+    <h1 id="intro">One data layer for every interface.</h1>
+    <p>Build a dashboard, a mobile app or an AI assistant on the same source of truth. Optimal Engine checks what each caller can read and change across your organizations. Run it on MIOSA or host it yourself.</p>
     <div class="actions">
       <a class="primary" href={source('docs/guides/quickstart.md')}>Read the quickstart <span aria-hidden="true">→</span></a>
       <a href="#guides">Browse guides <span aria-hidden="true">↓</span></a>
@@ -88,20 +89,30 @@
   </div>
 
   <figure>
-    <figcaption>Example · Supplier renewal</figcaption>
-    <h2>Has anyone approved the contract?</h2>
-    <p>The note says the review was still <span class="cited">open.<a href="#source" aria-label="Read source 1"><sup>[1]</sup></a></span></p>
-    <blockquote id="source">
-      <strong><span aria-hidden="true">[1]</span> Supplier renewal call</strong>
-      <p>“Renewal call with the supplier moved to the 14th. The contract review is still open.”</p>
-    </blockquote>
+    <figcaption>Northline Freight · Example</figcaption>
+    <h2>Delivery D42 <span>Delivered</span></h2>
+    <dl>
+      <div>
+        <dt>Driver app</dt>
+        <dd>Sam marks D42 as delivered on a phone.</dd>
+      </div>
+      <div>
+        <dt>Dispatch dashboard</dt>
+        <dd>Dispatch sees D42 alongside the team’s other deliveries.</dd>
+      </div>
+      <div>
+        <dt>AI assistant</dt>
+        <dd>The assistant can confirm delivery but can’t edit the record.</dd>
+      </div>
+    </dl>
+    <a href={source('docs/guides/multiple-organizations.md#check-the-boundary-yourself')}>Run the permission checks <span aria-hidden="true">↗</span></a>
   </figure>
 </section>
 
 <section class="verify" aria-labelledby="check">
   <div>
     <h2 id="check">Check your first citation</h2>
-    <p>From a fresh checkout, run the local check with sample data. It opens the cited note, compares the exact text and stops the server.</p>
+    <p>The sample note says the supplier’s contract review is still open. Run this check from a fresh checkout to verify the citation against the original text. The script stops the temporary server when it finishes.</p>
     <a href={source('GETTING_STARTED.md')}>Build tools and setup <span aria-hidden="true">↗</span></a>
   </div>
   <div class="terminal">
@@ -142,7 +153,7 @@
   }
 
   .hero { padding-block: clamp(3rem, 6.5vw, 6rem); }
-  h1 { font-size: clamp(2.55rem, 5vw, 4.4rem); letter-spacing: -0.045em; line-height: 1.02; }
+  h1 { text-wrap: balance; font-size: clamp(2.55rem, 5vw, 4.4rem); letter-spacing: -0.045em; line-height: 1.02; }
   h2 { font-size: clamp(1.6rem, 2.4vw, 2rem); }
   h1 + p { margin: 1.3rem 0 1.75rem; max-width: 46ch; font-size: 1.075rem; }
   .actions { display: flex; flex-wrap: wrap; gap: 1rem 1.5rem; align-items: center; }
@@ -166,22 +177,22 @@
     box-shadow: 0 1.5rem 2.5rem -1.5rem #050e231a;
   }
 
-  figcaption, blockquote strong { font-size: 0.85rem; font-weight: 570; }
-  figcaption { color: var(--accent); }
-  figure h2 { font-size: 1.27rem; margin: 1.25rem 0 0.45rem; line-height: 1.3; }
-  .cited { white-space: nowrap; }
-  sup { padding: 0.25rem; line-height: 0; }
-  blockquote {
-    margin-top: 1.45rem;
-    padding: 0.95rem 1.1rem;
-    border-radius: var(--r-md);
-    background: var(--bg);
-    border: 1px solid var(--border);
+  figcaption { color: var(--text-muted); font-size: 0.85rem; }
+  figure h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; margin-top: 0.45rem; }
+  figure h2 span {
+    color: var(--success);
+    background: color-mix(in srgb, var(--success) 11%, transparent);
+    border-radius: 1rem;
+    letter-spacing: normal;
+    font-size: 0.85rem;
+    padding: 0.35rem 0.7rem;
   }
 
-  blockquote:target { outline: 2px solid var(--accent); outline-offset: 2px; }
-  blockquote span { color: var(--accent); margin-right: 0.3rem; }
-  blockquote p { font-size: 0.93rem; margin-top: 0.45rem; }
+  dl { margin: 1.2rem 0 1rem; border-top: 1px solid var(--border); }
+  dl div { padding: 0.7rem 0; border-bottom: 1px solid var(--border); font-size: 0.945rem; }
+  dt, figure a { font-weight: 560; }
+  dd { margin: 0.1rem 0 0; color: var(--text-muted); }
+  figure a { font-size: 0.94rem; }
 
   .verify { padding-block: clamp(2.5rem, 5vw, 4.5rem); }
   .verify h2 + p { margin: 0.85rem 0; max-width: 46ch; }

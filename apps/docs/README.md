@@ -1,6 +1,6 @@
 # Optimal Engine docs site
 
-The home page gives readers a local check, a sample citation and a directory of guides.
+The home page shows how three interfaces use the same record with different permissions, links to a runnable example and offers a local citation check and a directory of guides.
 The [Markdown documentation](../../docs/README.md) is the source for those guides.
 The site serves pre-rendered HTML and filters the directory in the browser.
 It needs no Engine, API key or database.

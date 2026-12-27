@@ -1,6 +1,6 @@
 # Engine Structure
 
-Optimal Engine stores application data, source material, decisions and relationships across organizations.
+Optimal Engine is a governed data layer that stores application records, sources, decisions and relationships across organizations.
 People and agents can trace a decision back to the exact evidence they were allowed to use.
 
 - [Run the local example](../../GETTING_STARTED.md) to verify a citation.
@@ -13,6 +13,20 @@ MIOSA provides the infrastructure for a [managed Engine](../guides/miosa-managed
 Teams can also [operate their own deployment](../guides/installation-and-deployment.md).
 Both use the same Engine interfaces for [application data](../guides/app-data-api.md), search, project libraries and workflows.
 Use the [running build’s capabilities](../guides/versioning-and-releases.md) to check which interfaces it offers.
+
+## Where an application connects
+
+![A web dashboard, mobile app and AI assistant use one application server. The Engine enforces data access when the server calls it.](../assets/application-layer.png)
+
+An interface can change without moving the records or creating a new permissions system for each screen.
+The application signs users in, selects credentials and defines its business operations.
+For example, its server can expose a single action to mark a delivery complete.
+Optimal Engine checks the caller’s scope and validates the write against the collection schema.
+When the caller supplies a version, the Engine can reject stale updates.
+
+[Run the three-interface example](../guides/multiple-organizations.md#one-delivery-three-interfaces) to see one driver update the record and two readers retrieve it.
+[Data keys](../guides/app-data-api.md#data-keys) are confined to application data.
+To let the assistant cite a delivery policy, give its retrieval tool a separate credential with the necessary [library grants](../guides/governed-library.md#set-up-a-project).
 
 ## Hierarchy
 
