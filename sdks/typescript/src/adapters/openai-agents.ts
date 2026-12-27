@@ -1,18 +1,8 @@
 /**
- * OpenAI Agents SDK adapter for the Optimal Engine.
+ * Tool definitions for Optimal Engine.
  *
- * Peer dependency: `openai` >= 4.0.0, `zod` >= 3.0.0
- *
- * @example
- * import { OptimalEngine } from "@optimal-engine/client"
- * import { optimalEngineAgentTools } from "@optimal-engine/client/adapters/openai-agents"
- * import { Agent, run } from "openai/agents"
- *
- * const engine = new OptimalEngine({ baseUrl: "http://localhost:4200", workspace: "my-ws" })
- * const tools = optimalEngineAgentTools(engine)
- *
- * const agent = new Agent({ name: "MemoryAgent", tools })
- * const result = await run(agent, "What did we decide about the auth flow?")
+ * Use Zod to validate each input before execution.
+ * See the SDK README for registration with `tool` from `@openai/agents`.
  */
 
 import { z } from "zod";
@@ -45,7 +35,7 @@ export interface OptimalEngineAgentToolsOptions {
  * Returns an array of OpenAI Agents SDK–compatible tool definitions that give
  * an agent access to the Optimal Engine's memory and retrieval capabilities.
  *
- * Pass the returned array to the `tools` option of `new Agent({ tools })`.
+ * Register the desired definitions as function tools before passing them to an agent.
  */
 export function optimalEngineAgentTools(
   client: OptimalEngine,

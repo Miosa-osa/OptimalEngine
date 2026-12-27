@@ -1,22 +1,18 @@
-"""Optimal Engine — Python SDK.
+"""Python SDK for Optimal Engine, the data and knowledge engine behind MIOSA.
 
-A pythonic, type-annotated client for the Optimal Engine, the
-open-source memory infrastructure for LLM agents.
+Read collections in a workspace with a scoped key::
 
-Quick start::
-
+    import os
     from optimal_engine import OptimalEngine
 
-    client = OptimalEngine(base_url="http://localhost:4200", workspace="default")
-    answer = client.ask("what did we decide on pricing?", audience="sales")
-    print(answer.body)
+    with OptimalEngine(
+        base_url=os.environ["OPTIMAL_ENGINE_URL"],
+        api_key=os.environ["OPTIMAL_ENGINE_API_KEY"],
+        workspace=os.environ["OPTIMAL_WORKSPACE"],
+    ) as client:
+        print([item["name"] for item in client.data.list_collections()])
 
-Async::
-
-    from optimal_engine import AsyncOptimalEngine
-
-    async with AsyncOptimalEngine() as client:
-        answer = await client.ask("renewal pipeline status")
+For asynchronous applications, use AsyncOptimalEngine and await the same call.
 """
 
 from __future__ import annotations

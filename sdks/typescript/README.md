@@ -1,74 +1,52 @@
-# @optimal-engine/client
+# Optimal Engine for TypeScript
 
-TypeScript client for the [Optimal Engine](https://github.com/OptimalEngine/OptimalEngine) - open-source memory infrastructure for AI agents.
+The TypeScript client for [Optimal Engine](https://github.com/Miosa-osa/OptimalEngine) works with application records, documents and the evidence behind decisions.
+Use the same client with a MIOSA deployment or an Engine you host yourself.
+The core package uses native `fetch` and ships ESM, CommonJS and TypeScript declarations.
 
-- Native `fetch` - works in Node 20+, browsers, Cloudflare Workers, Deno
-- Strict TypeScript with branded ID types and `exactOptionalPropertyTypes`
-- Dual ESM + CJS output, fully tree-shakable
-- Vercel AI SDK (v6) adapter included
-- OpenAI Agents SDK adapter included
-- Zero runtime dependencies (peer deps only: `ai`, `zod`, `openai` - all optional)
+## Install from source
 
-## Install
+Use Node.js 20 or later.
+From the root of an [Optimal Engine checkout](https://github.com/Miosa-osa/OptimalEngine), build a package for your application.
 
 ```bash
-npm install @optimal-engine/client
-# peer deps - install only what you use
-npm install ai zod        # for Vercel AI SDK adapter
-npm install openai zod    # for OpenAI Agents adapter
+cd sdks/typescript
+npm ci
+npm run build
+npm pack
 ```
+
+In your application directory, run `npm install /absolute/path/to/optimal-engine-client-0.2.0.tgz` using the archive path from the previous step.
+The SDK and the Engine server have separate version numbers.
 
 ## Quickstart
 
-```typescript
+Start a [local server](https://github.com/Miosa-osa/OptimalEngine/blob/main/docs/guides/versioning-and-releases.md#start-a-downloaded-server) or use an existing Engine.
+Set `OPTIMAL_ENGINE_URL` to the server origin, `OPTIMAL_WORKSPACE` to the workspace ID and `OPTIMAL_ENGINE_API_KEY` to a key with read access to that workspace.
+Run this example on the server so the key stays out of browser bundles.
+
+Save the following as `collections.mjs` and run `node collections.mjs`.
+An empty list is a valid result for a new workspace.
+
+```js
 import { OptimalEngine } from "@optimal-engine/client";
 
+const { OPTIMAL_ENGINE_URL, OPTIMAL_WORKSPACE, OPTIMAL_ENGINE_API_KEY } = process.env;
+if (!OPTIMAL_ENGINE_URL || !OPTIMAL_WORKSPACE || !OPTIMAL_ENGINE_API_KEY) {
+  throw new Error("Supply the Engine URL, workspace ID and scoped API key.");
+}
 const client = new OptimalEngine({
-  baseUrl: "http://localhost:4200", // default
-  workspace: "my-workspace",        // applied to every call unless overridden
-  apiKey: process.env.ENGINE_KEY,   // optional - future-proofing
+  baseUrl: OPTIMAL_ENGINE_URL,
+  workspace: OPTIMAL_WORKSPACE,
+  apiKey: OPTIMAL_ENGINE_API_KEY,
 });
-
-// Ask the second brain
-const result = await client.ask("What did we decide about the auth flow?", {
-  bandwidth: "medium",   // small | medium | large
-});
-console.log(result.envelope.body);    // the context text
-console.log(result.envelope.sources); // optimal:// URIs it was built from
-
-// Store a memory
-const mem = await client.memory.create({
-  content: "We decided to use refresh-token rotation on 2025-04-28.",
-  citationUri: "https://notion.so/decision-log#auth",
-});
-
-// Retrieve by id
-const fetched = await client.memory.get(mem.id);
-
-// Forget it (soft-delete, audit trail preserved)
-await client.memory.forget(mem.id, { reason: "superseded by ADR-12" });
-
-// Recall past decisions on a topic
-const decisions = await client.recall.actions({
-  topic: "auth",
-  since: "2025-01-01T00:00:00Z",
-});
-
-// Search
-const found = await client.search("refresh token rotation", { limit: 5 });
-for (const hit of found.results) {
-  console.log(hit.title, hit.inherited ? `(from ${hit.source_workspace_id})` : "");
-}
-
-// Grep chunks
-const grepped = await client.grep("rotation", { scale: "paragraph", path: "auth/" });
-for (const hit of grepped.results) {
-  console.log(hit.slug, hit.snippet);
-}
-
-// Profile
-const profile = await client.profile({ bandwidth: "full" });
+const collections = await client.data().listCollections();
+console.log(collections.map((item) => item.name));
 ```
+
+In the [two-organization example](https://github.com/Miosa-osa/OptimalEngine/blob/main/docs/guides/multiple-organizations.md), Freight and Supply both have delivery `D42`.
+Run `await client.data().collection("deliveries").get("D42")` to read the copy in the selected workspace.
+The Freight key cannot open Supply’s copy.
 
 ## API Reference
 
@@ -189,26 +167,19 @@ await client.architectures() // list of registered architectures
 
 ## Vercel AI SDK Integration
 
-```typescript
-import { OptimalEngine } from "@optimal-engine/client";
+Run `npm install ai@6 zod@4` in the application.
+Use the server-side `client` from the quickstart.
+Pick the tools that match the caller’s permissions.
+
+```js
 import { optimalEngineTools } from "@optimal-engine/client/adapters/ai-sdk";
-import { generateText } from "ai";
-import { openai } from "@ai-sdk/openai";
 
-const engine = new OptimalEngine({
-  baseUrl: "http://localhost:4200",
-  workspace: "sample",
-});
-
-const { text } = await generateText({
-  model: openai("gpt-4o"),
-  tools: optimalEngineTools(engine),
-  maxSteps: 5,
-  prompt: "What did the team decide about the database migration last quarter?",
-});
-
-console.log(text);
+const { askEngine, searchMemory } = optimalEngineTools(client);
+const tools = { askEngine, searchMemory };
 ```
+
+Pass `tools` to the AI SDK’s `generateText` call.
+A key limited to a collection cannot read a workspace’s knowledge base.
 
 Available tools:
 
@@ -225,20 +196,32 @@ Available tools:
 
 ## OpenAI Agents SDK Integration
 
-```typescript
-import { OptimalEngine } from "@optimal-engine/client";
+Run `npm install @openai/agents zod@4` in the application.
+The adapter returns tool definitions.
+Register just the search tool with an agent that has a workspace read key.
+The search definition accepts optional filters, so this example supplies a JSON schema and validates inputs with Zod before calling the Engine.
+
+```js
+import { Agent, tool } from "@openai/agents";
+import { z } from "zod";
 import { optimalEngineAgentTools } from "@optimal-engine/client/adapters/openai-agents";
 
-const engine = new OptimalEngine({ workspace: "sample" });
-const tools = optimalEngineAgentTools(engine);
-
-// Pass `tools` to your Agent constructor
+const search = optimalEngineAgentTools(client).find((entry) => entry.name === "search_memory");
+if (!search) throw new Error("Missing search tool");
+const searchTool = tool({
+  name: search.name,
+  description: search.description,
+  parameters: { ...z.toJSONSchema(search.parameters) },
+  strict: false,
+  execute: (input) => search.execute(search.parameters.parse(input)),
+});
+const agent = new Agent({ name: "Research", tools: [searchTool] });
 ```
 
 ## App Data
 
 `engine.data(workspace)` uses the Engine as an app database: collections with typed fields, versioned records, filter and search queries with cursors, transactions, files, a resumable change feed, schema migrations, and data keys for end users.
-See `docs/guides/app-data-api.md` in the Engine repository for every route and limit.
+See the [app data guide](https://github.com/Miosa-osa/OptimalEngine/blob/main/docs/guides/app-data-api.md) for routes and limits.
 
 ```ts
 import { DataError, OptimalEngine, defineCollection, type RecordOf } from "@optimal-engine/client";

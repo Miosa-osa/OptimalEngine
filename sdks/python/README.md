@@ -1,39 +1,58 @@
-# optimal-engine
+# Optimal Engine for Python
 
-Python client for the [Optimal Engine](https://github.com/optimalengine/optimal-engine) — open-source memory infrastructure for LLM agents.
+The Python client for [Optimal Engine](https://github.com/Miosa-osa/OptimalEngine) works with application records, documents and the evidence behind decisions.
+Use the same client with a MIOSA deployment or an Engine you host yourself.
+
+## Install from source
+
+Use Python 3.10 or later.
+From the root of an [Optimal Engine checkout](https://github.com/Miosa-osa/OptimalEngine), run the following commands.
 
 ```bash
-pip install optimal-engine
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install ./sdks/python
 ```
-
-Python 3.10+. Built on `httpx` and `pydantic` v2.
-
----
 
 ## Quick start
 
+Start a [local server](https://github.com/Miosa-osa/OptimalEngine/blob/main/docs/guides/versioning-and-releases.md#start-a-downloaded-server) or use an existing Engine.
+Set `OPTIMAL_ENGINE_URL` to the server origin, `OPTIMAL_WORKSPACE` to the workspace ID and `OPTIMAL_ENGINE_API_KEY` to a key with read access to that workspace.
+Keep keys out of source files.
+
+This first call lists the collections visible to the key.
+An empty list is a valid result for a new workspace.
+
 ```python
+import os
 from optimal_engine import OptimalEngine
 
-client = OptimalEngine(base_url="http://localhost:4200", workspace="default")
+config = {
+    "base_url": os.environ["OPTIMAL_ENGINE_URL"],
+    "workspace": os.environ["OPTIMAL_WORKSPACE"],
+    "api_key": os.environ["OPTIMAL_ENGINE_API_KEY"],
+}
 
-answer = client.ask("what did we decide on pricing?", audience="sales")
-print(answer.body)
-for citation in answer.citations:
-    print(f"  via {citation.slug}")
+with OptimalEngine(**config) as client:
+    print([item["name"] for item in client.data.list_collections()])
 ```
 
-Async:
+For an asynchronous application, reuse `config` with the async client.
 
 ```python
+import asyncio
 from optimal_engine import AsyncOptimalEngine
 
-async with AsyncOptimalEngine() as client:
-    answer = await client.ask("renewal pipeline status")
-    print(answer.body)
+async def main():
+    async with AsyncOptimalEngine(**config) as client:
+        print([item["name"] for item in await client.data.list_collections()])
+
+asyncio.run(main())
 ```
 
----
+In the [two-organization example](https://github.com/Miosa-osa/OptimalEngine/blob/main/docs/guides/multiple-organizations.md), Freight and Supply both have delivery `D42`.
+Inside the `with` block, `client.data.collection("deliveries").get("D42")` reads the copy in the selected workspace.
+The Freight key cannot open Supply’s copy.
 
 ## API surface
 
@@ -116,7 +135,7 @@ async for event in client.surface.stream(sub.id):
 ## App data
 
 `client.data` uses the Engine as an app database: collections, versioned records, queries with cursors, transactions, files, the change feed, migrations, and data keys.
-See `docs/guides/app-data-api.md` in the Engine repository.
+See the [app data guide](https://github.com/Miosa-osa/OptimalEngine/blob/main/docs/guides/app-data-api.md).
 
 ```python
 from optimal_engine import ConflictError, OptimalEngine
@@ -134,10 +153,13 @@ with OptimalEngine(base_url="http://localhost:4200", api_key="oe_...", workspace
 
 ## Adapters
 
+Install each optional adapter from the repository root.
+Reuse `config` from the quick start with an Engine key that has permission for the operations you enable.
+
 ### OpenAI Agents SDK
 
 ```bash
-pip install "optimal-engine[openai]"
+python -m pip install "./sdks/python[openai]"
 ```
 
 ```python
@@ -145,26 +167,26 @@ from agents import Agent
 from optimal_engine import OptimalEngine
 from optimal_engine.adapters.openai_agents import optimal_engine_tools
 
-client = OptimalEngine()
+client = OptimalEngine(**config)
 agent = Agent(
     name="brain",
-    instructions="Use the second brain to answer.",
-    tools=optimal_engine_tools(client, workspace="default"),
+    instructions="Use the available sources to support your answers.",
+    tools=optimal_engine_tools(client),
 )
 ```
 
 ### LangChain
 
 ```bash
-pip install "optimal-engine[langchain]"
+python -m pip install "./sdks/python[langchain]"
 ```
 
 ```python
 from optimal_engine import OptimalEngine, AsyncOptimalEngine
 from optimal_engine.adapters.langchain import optimal_engine_tools
 
-client = OptimalEngine()
-async_client = AsyncOptimalEngine()
+client = OptimalEngine(**config)
+async_client = AsyncOptimalEngine(**config)
 tools = optimal_engine_tools(client, async_client=async_client)
 ```
 

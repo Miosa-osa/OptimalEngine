@@ -6,9 +6,9 @@ Exports :func:`optimal_engine_tools`, which returns a list of
 ``add_memory``, ``forget_memory`` …) and carries a one-line docstring
 that follows the engine's flavor.
 
-Install the extra::
+From the repository root, install the extra::
 
-    pip install "optimal-engine[openai]"
+    python -m pip install "./sdks/python[openai]"
 
 Usage::
 
@@ -48,7 +48,7 @@ def optimal_engine_tools(
         from agents import function_tool  # type: ignore[import-not-found]
     except ImportError as e:
         raise ImportError(
-            "openai-agents is required. Install with: pip install 'optimal-engine[openai]'"
+            "openai-agents is required. Install with: python -m pip install openai-agents"
         ) from e
 
     ws = workspace or client.workspace

@@ -191,6 +191,17 @@ Keep keys and runtime data out of Git.
 
 ## Benchmarks
 
+**Do organizations stay separate?**
+
+We ran the [two-organization example](docs/guides/multiple-organizations.md) at a larger scale on the [published v0.6.0 server](https://github.com/Miosa-osa/OptimalEngine/releases/tag/v0.6.0).
+One tenant held 100 synthetic organizations, each with an Operations workspace and the same 100 delivery IDs.
+All 10,000 records matched before and after a restart.
+All 200 attempts to read a neighboring workspace with the wrong key returned HTTP 403.
+This checks isolation on a single SQLite store with one client.
+It does not measure maximum capacity.
+
+**How well does retrieval work?**
+
 In a recorded LoCoMo run, the opt-in Candidate Portfolio found at least one labeled source in the first 100 results for **1,476 of 1,536 scorable questions** (96.094%).
 Four of the 1,540 questions had no labeled source.
 
@@ -215,7 +226,7 @@ MIX_ENV=test mix compile --warnings-as-errors
 mix test
 ```
 
-[Contributing](CONTRIBUTING.md) · [Docs site](apps/docs/README.md) · [Roadmap](docs/ROADMAP.md) · [Releases](https://github.com/Miosa-osa/OptimalEngine/releases) · [Tags](https://github.com/Miosa-osa/OptimalEngine/tags) · [Changelog](CHANGELOG.md) · [Forge](https://forge.miosa.ai/osa/optimal-engine) · [GitHub](https://github.com/Miosa-osa/OptimalEngine)
+[Contributing](CONTRIBUTING.md) · [Docs site](apps/docs/README.md) · [Roadmap](docs/ROADMAP.md) · [Releases](https://github.com/Miosa-osa/OptimalEngine/releases) · [Tags](https://github.com/Miosa-osa/OptimalEngine/tags) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Miosa-osa/OptimalEngine/issues)
 
 ## License
 

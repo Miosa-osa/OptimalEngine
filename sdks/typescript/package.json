@@ -1,7 +1,7 @@
 {
   "name": "@optimal-engine/client",
   "version": "0.2.0",
-  "description": "TypeScript client for the Optimal Engine — open-source memory infrastructure",
+  "description": "TypeScript client for Optimal Engine, the data and knowledge engine behind MIOSA",
   "license": "Apache-2.0",
   "author": "",
   "type": "module",
@@ -64,6 +64,8 @@
     "node": ">=20.0.0"
   },
   "keywords": [
+    "app-data",
+    "multi-tenant",
     "memory",
     "rag",
     "optimal-engine",
@@ -73,6 +75,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/OptimalEngine/OptimalEngine"
+    "url": "https://github.com/Miosa-osa/OptimalEngine",
+    "directory": "sdks/typescript"
   }
 }
