@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "optimal-engine"
 version = "0.1.0"
-description = "Python client for the Optimal Engine — open-source memory infrastructure"
+description = "Python client for Optimal Engine, the data and knowledge engine behind MIOSA"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
@@ -14,6 +14,8 @@ authors = [
 ]
 keywords = [
     "optimal-engine",
+    "app-data",
+    "multi-tenant",
     "memory",
     "rag",
     "llm",
@@ -41,20 +43,20 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-openai = ["openai>=1.30.0"]
+openai = ["openai-agents>=0.1.0"]
 langchain = ["langchain-core>=0.2.0"]
 dev = [
     "pytest>=8.0.0",
-    "pytest-asyncio>=0.23.0",
+    "pytest-asyncio>=0.24.0",
     "respx>=0.21.0",
     "mypy>=1.10.0",
     "ruff>=0.4.0",
 ]
 
 [project.urls]
-Homepage = "https://github.com/optimalengine/optimal-engine"
-Repository = "https://github.com/optimalengine/optimal-engine"
-Issues = "https://github.com/optimalengine/optimal-engine/issues"
+Homepage = "https://github.com/Miosa-osa/OptimalEngine"
+Repository = "https://github.com/Miosa-osa/OptimalEngine"
+Issues = "https://github.com/Miosa-osa/OptimalEngine/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/optimal_engine"]
@@ -109,3 +111,4 @@ ignore = ["E501"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

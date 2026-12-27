@@ -2,10 +2,10 @@
 
 The adapter modules import their respective frameworks lazily so the
 core SDK has zero hard dependencies on OpenAI Agents or LangChain. Install
-the corresponding extras to use them::
+the corresponding extras from the repository root::
 
-    pip install "optimal-engine[openai]"
-    pip install "optimal-engine[langchain]"
+    python -m pip install "./sdks/python[openai]"
+    python -m pip install "./sdks/python[langchain]"
 """
 
 from __future__ import annotations

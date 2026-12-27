@@ -5,9 +5,9 @@ a Pydantic ``args_schema`` so LangChain can validate the LLM's argument
 payloads before dispatching. Sync and async (``_run`` / ``_arun``) are
 both implemented when an :class:`AsyncOptimalEngine` is provided.
 
-Install the extra::
+From the repository root, install the extra::
 
-    pip install "optimal-engine[langchain]"
+    python -m pip install "./sdks/python[langchain]"
 
 Usage::
 
@@ -35,7 +35,7 @@ def _import_basetool() -> Any:
     except ImportError as e:
         raise ImportError(
             "langchain-core is required. Install with: "
-            "pip install 'optimal-engine[langchain]'"
+            "python -m pip install langchain-core"
         ) from e
     return BaseTool
 
