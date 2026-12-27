@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 572 525" width="572" height="525" role="img" aria-labelledby="title desc">
+  <title id="title">How a workspace takes shape</title>
+  <desc id="desc">Keep the originals, propose a structure and resolve uncertain names. Review the proposed changes before creating nodes or publishing views.</desc>
+  <rect width="572" height="525" rx="18" fill="#101c30"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" fill="#eff6ff">
+    <text x="25" y="42" font-size="26" font-weight="600">How a workspace takes shape</text>
+    <rect x="16" y="68" width="540" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="97" font-size="21" font-weight="600" fill="#a8cdff">Collect the evidence</text>
+    <text x="31" y="124" font-size="20">Files, conversations and existing tools</text>
+    <path d="M281 147l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="156" width="540" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="185" font-size="21" font-weight="600" fill="#a8cdff">Propose a structure</text>
+    <text x="31" y="212" font-size="20">Identify people, projects and links.</text>
+    <path d="M281 235l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="244" width="540" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="273" font-size="21" font-weight="600" fill="#a8cdff">Resolve uncertainty</text>
+    <text x="31" y="300" font-size="20">Ask which team owns each process.</text>
+    <path d="M281 323l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="332" width="540" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="361" font-size="21" font-weight="600" fill="#a8cdff">Review and apply</text>
+    <text x="31" y="388" font-size="20">Create the approved nodes and links.</text>
+    <path d="M281 411l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="420" width="540" height="74" rx="11" fill="#103333"/>
+    <text x="31" y="449" font-size="21" font-weight="600" fill="#8fe7d8">Use the workspace</text>
+    <text x="31" y="476" font-size="20">Search, open a wiki or connect an app.</text>
+  </g>
+</svg>

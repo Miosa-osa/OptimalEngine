@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 572 613" width="572" height="613" role="img" aria-labelledby="title desc">
+  <title id="title">From a request to a result</title>
+  <desc id="desc">The gateway checks scope and policy. Intake keeps source files, the store keeps records, and retrieval uses indexes to build authorized context. Workflows and exports use this context.</desc>
+  <rect width="572" height="613" rx="18" fill="#101c30"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" fill="#eff6ff">
+    <text x="25" y="42" font-size="26" font-weight="600">From a request to a result</text>
+    <rect x="16" y="68" width="540" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="97" font-size="21" font-weight="600" fill="#a8cdff">Gateway and topology</text>
+    <text x="31" y="124" font-size="20">Resolve the caller, workspace and policy.</text>
+    <path d="M281 147l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="156" width="540" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="185" font-size="21" font-weight="600" fill="#a8cdff">Intake and classification</text>
+    <text x="31" y="212" font-size="20">Keep the original and classify its signals.</text>
+    <path d="M281 235l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="244" width="540" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="273" font-size="21" font-weight="600" fill="#a8cdff">Records and memory</text>
+    <text x="31" y="300" font-size="20">Save records, claims, facts and history.</text>
+    <path d="M281 323l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="332" width="540" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="361" font-size="21" font-weight="600" fill="#a8cdff">Retrieval and context</text>
+    <text x="31" y="388" font-size="20">Query text, vector and graph indexes.</text>
+    <path d="M281 411l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="420" width="540" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="449" font-size="21" font-weight="600" fill="#a8cdff">Workflows and exports</text>
+    <text x="31" y="476" font-size="20">Use scoped context for tools and views.</text>
+    <path d="M281 499l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="508" width="540" height="74" rx="11" fill="#103333"/>
+    <text x="31" y="537" font-size="21" font-weight="600" fill="#8fe7d8">Evaluation and recovery</text>
+    <text x="31" y="564" font-size="20">Check results and rebuild derived views.</text>
+  </g>
+</svg>

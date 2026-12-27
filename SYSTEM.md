@@ -87,5 +87,7 @@ See [control-plane evidence](docs/guides/agent-control-plane.md) for tests and l
 BusinessOS is an app surface and operational system.
 It owns desktop state, windows, modules, roles, users, sessions, and operational records.
 
-Optimal Engine is the knowledge and memory system.
-It owns evidence, retrieval, graph, RAG, claims, facts, memories, context packages, and source packages.
+Optimal Engine is the data and knowledge engine behind MIOSA.
+It manages evidence, claims, facts, graph relationships, retrieval and context packages across organizations.
+Applications that use its data API can also store their own typed records and transactions within a workspace.
+BusinessOS continues to own its application logic and the meaning of its records.

@@ -1,20 +1,16 @@
 ---
 name: optimal-engine
 description: |
-  Optimal Engine is a self-hosted second brain and operating engine for human and
-  AI workspaces. It preserves messy sources, organizes them into workspaces and
-  Nodes, classifies Signals, turns extracted assertions into reviewable Claims,
-  promotes accepted Claims into source-backed Facts and Memory Objects, assembles
-  governed Context Packages, and projects the same state into markdown, wiki/API
-  views, CLIs, MCP tools, and app surfaces. Use this skill when building or using
-  persistent organizational memory, workspace topology, source-backed retrieval,
-  agent work loops, multimodal intake, packages/exports, or governed tool/model
-  execution. Architectural commitments: source-first evidence, workspace/Node
-  scope, Signal = Mode + Genre + Type + Format + Structure, Claim -> Fact gate,
-  Memory Core lineage, Context Packages, Active Memory Pools, Skill Packages,
-  and projection surfaces over canonical runtime state. Self-hosted, Apache 2.0, runs
-  locally first.
+  Optimal Engine is the data and knowledge engine behind MIOSA.
+  It gives people, applications and AI agents a shared source of truth across organizations, workspaces and projects.
+  Use this skill for application records, transactions, change feeds, workspace topology, organizational memory, source-backed retrieval, project libraries and governed workflows.
+  Preserve original sources, classify Signals, review Claims, record accepted Facts and assemble authorized Context Packages.
+  The Apache 2.0 Engine runs locally, on private infrastructure or as a managed service on MIOSA.
 triggers:
+  - multi-organization data
+  - workspace database
+  - application records
+  - project library
   - persistent memory
   - organizational memory
   - memory across sessions
@@ -36,19 +32,17 @@ triggers:
 
 ## What Optimal Engine Is
 
-Optimal Engine is a **second brain and operating engine** for a person, team, or
-company. It is the backend runtime underneath markdown workspaces, agent
-sessions, retrieval, workflows, packages, integrations, and app surfaces.
+Optimal Engine stores application data and the knowledge people and agents use to act on it.
+An authenticated tenant can contain multiple organizations, each with its own workspaces.
+Use returned IDs to distinguish teams with the same display name.
 
-It is not just a wiki, vector database, desktop UI, or agent task runner. It is
-the system that decides where information belongs, what can become truth, what
-context an agent is allowed to see, and which projection should be rendered for a
-human or application.
+Use the [application data API](../../docs/guides/app-data-api.md) for records and transactions.
+Use the [knowledge interfaces](../../docs/README.md) for evidence, decisions, project histories and scoped context.
 
 **Core promises:**
 
 1. **Source integrity.** Preserve raw evidence before interpretation.
-2. **Topology discipline.** Work happens inside tenant, workspace, Node, and pool scope.
+2. **Topology discipline.** Resolve the tenant, organization, workspace and specific node or project before acting.
 3. **Signal clarity.** Classify noisy input as `Mode + Genre + Type + Format + Structure`.
 4. **Truth gate.** Observations and extracted assertions become Claims first; accepted truth becomes Facts through review or policy.
 5. **Governed context.** Humans and agents receive Context Packages, not random chunks.

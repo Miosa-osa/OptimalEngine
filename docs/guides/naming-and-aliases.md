@@ -174,28 +174,7 @@ used.
 
 ## Resolution Flow
 
-```mermaid
-flowchart TB
-  UserName[User says a name]
-  Scope[Resolve current organization and workspace]
-  Exact[Check stable IDs and external IDs]
-  Alias[Check scoped aliases]
-  Candidates[Return candidate objects]
-  Ambiguous{Ambiguous?}
-  Confirm[Ask user or require explicit ID]
-  Use[Use resolved object]
-  Write[Durable write]
-
-  UserName --> Scope
-  Scope --> Exact
-  Exact --> Alias
-  Alias --> Candidates
-  Candidates --> Ambiguous
-  Ambiguous -- yes --> Confirm
-  Confirm --> Use
-  Ambiguous -- no --> Use
-  Use --> Write
-```
+![Resolve the name inside the selected workspace. Check stable IDs and scoped aliases. If several results match, ask the user for the exact object before writing.](../assets/resolve-name.png)
 
 ## Example
 

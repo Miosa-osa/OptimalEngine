@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 572 437" width="572" height="437" role="img" aria-labelledby="title desc">
+  <title id="title">Select the right project history</title>
+  <desc id="desc">Field and Returns each have a Dispatch project. Use the selected workspace and check the project grant. A private copy requires its owner. A team copy requires membership.</desc>
+  <rect width="572" height="437" rx="18" fill="#101c30"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" fill="#eff6ff">
+    <text x="25" y="42" font-size="26" font-weight="600">Select the right project history</text>
+    <rect x="16" y="68" width="540" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="97" font-size="21" font-weight="600" fill="#a8cdff">Tenant and organization</text>
+    <text x="31" y="124" font-size="20">Select Field or Returns before Dispatch.</text>
+    <path d="M281 147l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="156" width="540" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="185" font-size="21" font-weight="600" fill="#a8cdff">Project grant</text>
+    <text x="31" y="212" font-size="20">Stop if the caller lacks permission.</text>
+    <path d="M144 235l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M418 235l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="244" width="265" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="273" font-size="21" font-weight="600" fill="#a8cdff">Private copy</text>
+    <text x="31" y="300" font-size="18">Check the individual owner.</text>
+    <rect x="291" y="244" width="265" height="74" rx="11" fill="#1c304c"/>
+    <text x="306" y="273" font-size="21" font-weight="600" fill="#a8cdff">Team copy</text>
+    <text x="306" y="300" font-size="18">Check shared access.</text>
+    <path d="M144 323l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M418 323l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="332" width="540" height="74" rx="11" fill="#103333"/>
+    <text x="31" y="361" font-size="21" font-weight="600" fill="#8fe7d8">Project library</text>
+    <text x="31" y="388" font-size="20">Read only the permitted history.</text>
+  </g>
+</svg>

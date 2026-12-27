@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 572 428" width="572" height="428" role="img" aria-labelledby="title desc">
+  <title id="title">Two organizations in one tenant</title>
+  <desc id="desc">Northline Group owns Northline Freight and Northline Supply. Both organizations have an Operations workspace. Dispatch and Purchasing are separate projects with their own access grants.</desc>
+  <defs>
+    <linearGradient id="back" x2=".82" y2="1">
+      <stop stop-color="#13253f"/><stop offset="1" stop-color="#0b101a"/>
+    </linearGradient>
+    <linearGradient id="row" x2="0" y2="1">
+      <stop stop-color="#21344c"/><stop offset="1" stop-color="#18273c"/>
+    </linearGradient>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r=".85" fill="#86a5d9" opacity=".19"/>
+    </pattern>
+    <g id="building" fill="none" stroke="#b6d6ff" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M0 10V-9H14V10M14-3H21V10M-3 10H24M5-4H9M5 0H9M5 4H9"/>
+    </g>
+    <g id="space" fill="none" stroke="#c9dbf5" stroke-width="1.8">
+      <rect x="0" y="-9" width="8" height="8" rx="1.5"/><rect x="12" y="-9" width="8" height="8" rx="1.5"/>
+      <rect x="0" y="3" width="8" height="8" rx="1.5"/><rect x="12" y="3" width="8" height="8" rx="1.5"/>
+    </g>
+    <g id="folder" fill="none" stroke="#82deca" stroke-width="1.8" stroke-linejoin="round">
+      <path d="M0-6Q0-8 2-8H8L11-5H20Q22-5 22-3V8Q22 10 20 10H2Q0 10 0 8Z"/><path d="M0-1H22"/>
+    </g>
+    <g id="branch">
+      <rect x="0" y="130" width="256" height="72" rx="13" fill="url(#row)" stroke="#4d6a94"/>
+      <rect x="0" y="229" width="256" height="72" rx="13" fill="#142239" stroke="#384e6a"/>
+      <rect x="0" y="328" width="256" height="72" rx="13" fill="#102a2e" stroke="#397267"/>
+      <use href="#building" x="18" y="166"/>
+      <use href="#space" x="18" y="265"/>
+      <use href="#folder" x="17" y="364"/>
+      <g fill="#aecafa" font-size="16" font-family="Helvetica Neue,Arial,sans-serif" font-weight="500">
+        <text x="52" y="155">Organization</text><text x="52" y="254">Workspace</text>
+        <text x="52" y="353" fill="#82deca">Project</text>
+        <text x="52" y="282" fill="#f2f7ff" font-size="21" font-weight="600">Operations</text>
+      </g>
+    </g>
+  </defs>
+  <rect width="572" height="428" rx="20" fill="url(#back)"/>
+  <rect width="572" height="428" rx="20" fill="url(#dots)"/>
+  <g fill="none" stroke="#7399c7" stroke-width="1.8">
+    <path d="M286 89V110M150 130V120Q150 110 160 110H412Q422 110 422 120V130"/>
+    <path d="M150 201V229M422 201V229M150 300V328M422 300V328"/>
+  </g>
+  <circle cx="286" cy="110" r="4" fill="#b5d7ff"/>
+  <rect x="136" y="21" width="300" height="70" rx="15" fill="#193859" stroke="#6e9fe2"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" text-anchor="middle">
+    <text x="286" y="46" fill="#bbd7ff" font-size="16" font-weight="500">Tenant</text>
+    <text x="286" y="73" font-size="23" font-weight="600" fill="#f7fbff">Northline Group</text>
+  </g>
+  <use href="#branch" x="22"/><use href="#branch" x="294"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" font-weight="600" font-size="21" fill="#f2f7ff">
+    <text x="74" y="183">Northline Freight</text><text x="346" y="183">Northline Supply</text>
+    <text x="74" y="381">Dispatch</text><text x="346" y="381">Purchasing</text>
+  </g>
+</svg>

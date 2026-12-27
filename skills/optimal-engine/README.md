@@ -1,8 +1,7 @@
 # Optimal Engine Skill
 
-Claude Code skill for building with [Optimal Engine](../../README.md) — a
-backend operating engine for source-backed workspace memory, agent context, and
-projection surfaces.
+A skill for building with [Optimal Engine](../../README.md), the data and knowledge engine behind MIOSA.
+Work with application records, decisions, sources and agent context across organizations and workspaces.
 
 ## What This Skill Does
 

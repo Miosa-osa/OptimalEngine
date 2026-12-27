@@ -1,7 +1,7 @@
 # Engine Structure
 
-A workspace holds the sources a team works from.
-The Engine can find a note immediately, preserve the decision that followed it and show an agent which instructions now apply.
+Optimal Engine stores application data, source material, decisions and relationships across organizations.
+People and agents can trace a decision back to the exact evidence they were allowed to use.
 
 - [Run the local example](../../GETTING_STARTED.md) to verify a citation.
 - [Follow an edit through review](../guides/library-walkthrough.md) to check what changes and what stays available.
@@ -9,8 +9,9 @@ The Engine can find a note immediately, preserve the decision that followed it a
 
 ## Product Definition
 
-Optimal Engine provides self-hosted memory for people, applications and agents.
-The diagrams below describe how the parts fit together.
+MIOSA provides the infrastructure for a [managed Engine](../guides/miosa-managed-engine.md).
+Teams can also [operate their own deployment](../guides/installation-and-deployment.md).
+Both use the same Engine interfaces for [application data](../guides/app-data-api.md), search, project libraries and workflows.
 Use the [running build’s capabilities](../guides/versioning-and-releases.md) to check which interfaces it offers.
 
 ## Hierarchy
@@ -19,19 +20,10 @@ The authenticated tenant is the outer access boundary.
 An organization groups workspaces inside that tenant.
 A workspace contains a graph of nodes for the people, projects and activities it tracks.
 
-```mermaid
-flowchart TD
-  tenant[Tenant] --> org[Organization]
-  org --> ws[Workspace]
-  ws --> note[Source]
-  note --> signal[Searchable signal]
-  note --> claim[Claim for review]
-  claim -->|Accepted| fact[Fact with evidence]
-  ws --> node[Operation node]
-  node -->|Bind by slug and ID| library[Dispatch project]
-  library --> own[Private history per owner]
-  library --> team[Shared team history]
-```
+![One tenant contains two organizations with separate Operations workspaces and distinct projects.](../assets/organization-map.png)
+
+The [two-organization walkthrough](../guides/multiple-organizations.md) uses two records with the same ID to demonstrate workspace access.
+A project can have a team history for granted members and a private history for each owner.
 
 Search, claim review and document review answer different questions.
 Finding a source tells you what someone said.

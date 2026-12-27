@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 572 525" width="572" height="525" role="img" aria-labelledby="title desc">
+  <title id="title">How a file edit reaches the store</title>
+  <desc id="desc">The Engine renders a file from the current records. A file edit returns as evidence or a proposed change. Only reviewed changes update the authoritative record.</desc>
+  <rect width="572" height="525" rx="18" fill="#101c30"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" fill="#eff6ff">
+    <text x="25" y="42" font-size="26" font-weight="600">How a file edit reaches the store</text>
+    <rect x="16" y="68" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="97" font-size="21" font-weight="600" fill="#a8cdff">Runtime store</text>
+    <text x="31" y="124" font-size="20">Keep structure, knowledge and workflows.</text>
+    <path d="M267 147l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="156" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="185" font-size="21" font-weight="600" fill="#a8cdff">Export</text>
+    <text x="31" y="212" font-size="20">Render a wiki or Markdown file.</text>
+    <path d="M267 235l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="244" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="273" font-size="21" font-weight="600" fill="#a8cdff">File change</text>
+    <text x="31" y="300" font-size="20">A person or agent edits the file.</text>
+    <path d="M267 323l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="332" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="361" font-size="21" font-weight="600" fill="#a8cdff">Intake</text>
+    <text x="31" y="388" font-size="20">Record evidence or a proposed change.</text>
+    <path d="M267 411l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="420" width="513" height="74" rx="11" fill="#103333"/>
+    <text x="31" y="449" font-size="21" font-weight="600" fill="#8fe7d8">Review</text>
+    <text x="31" y="476" font-size="20">Apply accepted changes to the store.</text>
+    <path d="M529 471H540Q545 471 545 466V110Q545 105 540 105H532m6-5-6 5 6 5" stroke="#79d4c8" stroke-width="2.2" fill="none"/>
+  </g>
+</svg>

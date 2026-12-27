@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="572" height="420" viewBox="0 0 572 420" role="img" aria-labelledby="title desc">
+  <title id="title">Two ways to use a source</title>
+  <desc id="desc">An operator's note is available for search. A claim from the same note goes through review before it becomes an accepted fact. Each path preserves the evidence for authorized readers.</desc>
+  <defs>
+    <linearGradient id="night" x2=".9" y2="1">
+      <stop stop-color="#142843"/><stop offset="1" stop-color="#0b101a"/>
+    </linearGradient>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r=".85" fill="#96bdf5" opacity=".19"/>
+    </pattern>
+    <path id="tip" d="M-5-6L0 0 5-6" fill="none" stroke="#99bdec" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"/>
+    <g id="path">
+      <rect y="129" width="256" height="178" rx="14" fill="#15243a" stroke="#425f85"/>
+      <path d="M27 174V263" fill="none" stroke="#607fa8" stroke-width="1.4"/>
+      <g fill="#8dbaff" stroke="#15243a" stroke-width="3">
+        <circle cx="27" cy="174" r="6"/><circle cx="27" cy="219" r="6"/><circle cx="27" cy="264" r="6"/>
+      </g>
+    </g>
+  </defs>
+  <rect width="572" height="420" rx="20" fill="url(#night)"/>
+  <rect width="572" height="420" rx="20" fill="url(#dots)"/>
+  <g fill="none" stroke="#759fcd" stroke-width="1.8">
+    <path d="M286 89V106M150 124V116Q150 106 160 106H412Q422 106 422 116V124"/>
+    <path d="M150 307V319Q150 329 160 329H412Q422 329 422 319V307M286 329V343"/>
+  </g>
+  <use href="#tip" x="150" y="124"/><use href="#tip" x="422" y="124"/><use href="#tip" x="286" y="343"/>
+  <rect x="42" y="20" width="488" height="69" rx="14" fill="#1b3656" stroke="#6495ce"/>
+  <use href="#path" x="22"/><use href="#path" x="294"/>
+  <rect x="42" y="348" width="488" height="50" rx="14" fill="#102e33" stroke="#3c756d"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" font-size="20" fill="#eff6ff">
+    <g text-anchor="middle">
+      <text x="286" y="45" fill="#b6d4ff" font-size="17" font-weight="500">Dispatch note</text>
+      <text x="286" y="71" font-size="22" font-weight="600">“Scheduling signs off deliveries.”</text>
+      <text x="286" y="381" fill="#9bebd9" font-weight="600">Context the caller can access</text>
+    </g>
+    <g font-weight="600" fill="#b6d4ff">
+      <text x="65" y="181">Search</text><text x="337" y="181">Review</text>
+    </g>
+    <text x="65" y="226">Find the note</text><text x="65" y="271">Open the source</text>
+    <text x="337" y="226">Check the claim</text><text x="337" y="271">Accept it as a fact</text>
+  </g>
+</svg>

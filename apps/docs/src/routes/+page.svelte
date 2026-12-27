@@ -28,14 +28,14 @@
       links: [
         ['HTTP API reference', 'docs/reference/api.md', 'routes endpoints REST'],
         ['CLI and MCP tools', 'docs/guides/cli.md', 'client agent command line'],
-        ['App data API', 'docs/guides/app-data-api.md', 'application schema'],
+        ['App data API', 'docs/guides/app-data-api.md', 'application database schema collections transactions files change feed'],
         ['Authentication and permissions', 'docs/guides/interfaces-and-publishing.md#api-grants-and-identity', 'keys api key security access grants scopes labels'],
       ],
     },
     {
       title: 'Explore the architecture',
       links: [
-        ['Engine structure', 'docs/architecture/ENGINE-STRUCTURE.md', 'system topology hierarchy workspaces storage'],
+        ['Engine structure', 'docs/architecture/ENGINE-STRUCTURE.md', 'system topology hierarchy organizations tenants workspaces storage'],
         ['Storage and projections', 'docs/architecture/STORAGE-AND-PROJECTION-MAP.md', 'SQLite database graph RocksDB ETS PostgreSQL files'],
         ['Signal theory', 'docs/concepts/signal-theory.md', 'classification intake'],
         ['Claims and reviewed facts', 'docs/guides/reconstructive-memory-and-optimality.md', 'memory evidence'],
@@ -79,8 +79,8 @@
 
 <section class="hero" aria-labelledby="intro">
   <div>
-    <h1 id="intro">Trace an answer<br />to its source.</h1>
-    <p>Optimal Engine gives your team and its AI agents a shared memory you can host yourself. Find a decision, check the evidence and see what changed.</p>
+    <h1 id="intro">One source of truth<br />for your data.</h1>
+    <p>Optimal Engine connects application records, evidence and decisions across organizations. People and AI agents can check the source behind each answer. Run it on MIOSA or host it yourself.</p>
     <div class="actions">
       <a class="primary" href={source('docs/guides/quickstart.md')}>Read the quickstart <span aria-hidden="true">→</span></a>
       <a href="#guides">Browse guides <span aria-hidden="true">↓</span></a>

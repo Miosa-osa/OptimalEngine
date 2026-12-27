@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 572 613" width="572" height="613" role="img" aria-labelledby="title desc">
+  <title id="title">How evidence becomes useful</title>
+  <desc id="desc">A source yields signals and reviewable claims. Accepted facts inform work. New observations go back to review before they can change accepted knowledge.</desc>
+  <rect width="572" height="613" rx="18" fill="#101c30"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" fill="#eff6ff">
+    <text x="25" y="42" font-size="26" font-weight="600">How evidence becomes useful</text>
+    <rect x="16" y="68" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="97" font-size="21" font-weight="600" fill="#a8cdff">Source package</text>
+    <text x="31" y="124" font-size="20">Keep the file, message or tool output.</text>
+    <path d="M267 147l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="156" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="185" font-size="21" font-weight="600" fill="#a8cdff">Signals and claims</text>
+    <text x="31" y="212" font-size="20">Classify the source and extract claims.</text>
+    <path d="M267 235l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="244" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="273" font-size="21" font-weight="600" fill="#a8cdff">Review</text>
+    <text x="31" y="300" font-size="20">A reviewer or policy can accept a fact.</text>
+    <path d="M267 323l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="332" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="361" font-size="21" font-weight="600" fill="#a8cdff">Memory and retrieval</text>
+    <text x="31" y="388" font-size="20">Index the facts with supporting evidence.</text>
+    <path d="M267 411l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="420" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="449" font-size="21" font-weight="600" fill="#a8cdff">Context and action</text>
+    <text x="31" y="476" font-size="20">Act on the context the caller can use.</text>
+    <path d="M267 499l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="508" width="513" height="74" rx="11" fill="#103333"/>
+    <text x="31" y="537" font-size="21" font-weight="600" fill="#8fe7d8">Observations</text>
+    <text x="31" y="564" font-size="20">Return new claims to review.</text>
+    <path d="M529 559H540Q545 559 545 554V286Q545 281 540 281H532m6-5-6 5 6 5" stroke="#79d4c8" stroke-width="2.2" fill="none"/>
+  </g>
+</svg>

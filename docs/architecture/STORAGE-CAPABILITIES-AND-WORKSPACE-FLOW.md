@@ -14,20 +14,7 @@ Optimal Engine owns source evidence, signals, claims, facts, memory objects, pro
 
 BusinessOS modules call stable APIs instead of reading physical databases directly.
 
-```mermaid
-flowchart TD
-  Organization --> Workspace
-  Workspace --> Nodes[Node graph]
-  Workspace --> Policy[Storage policy]
-  Nodes --> Product[BusinessOS product records]
-  Nodes --> Engine[Optimal Engine memory]
-  Policy --> Embedded[Local embedded providers]
-  Policy --> Team[Self-hosted or cloud providers]
-  Policy --> Enterprise[Enterprise partner substrate]
-  Product --> Modules[Workspace modules and interfaces]
-  Engine --> Context[Context packages and projections]
-  Context --> Modules
-```
+![Each workspace groups nodes and a storage policy. BusinessOS modules combine product records with authorized Engine context, regardless of the storage provider.](../assets/workspace-storage.png)
 
 An organization can contain many workspaces.
 
@@ -39,21 +26,7 @@ A Project is a Node inside a workspace, not a replacement for the workspace.
 
 The engine separates what was received from what has been accepted as true.
 
-```mermaid
-flowchart LR
-  Connector[Human, app, connector, or agent] --> Source[Source Package]
-  Source --> Signal
-  Signal --> Claim
-  Claim --> Review[Review or policy]
-  Review --> Fact
-  Fact --> Memory[Memory Object]
-  Memory --> Indexes[FTS, vector, graph, and temporal projections]
-  Indexes --> Package[Context Package]
-  Package --> Pool[Active Memory Pool]
-  Pool --> Action[Human or agent action]
-  Action --> Observation
-  Observation --> Claim
-```
+![A source yields signals and reviewable claims. Accepted facts inform work. New observations go back to review before they can change accepted knowledge.](../assets/lifecycle.png)
 
 Raw connector payloads and files remain evidence.
 
@@ -111,14 +84,7 @@ Performance and cost-reduction figures associated with Fractal are Fractal's pub
 
 See [Fractal Computing](https://fractal-computing.com/) for its current product description.
 
-```mermaid
-flowchart LR
-  Sources[Enterprise systems of record] -->|controlled synchronization| Twin[Fractal digital twin]
-  Twin --> AI[Optimal Engine and governed agents]
-  AI --> Proposal[Proposed change]
-  Proposal --> Gate[Approval, policy, and audit gate]
-  Gate -->|explicit promotion| Sources
-```
+![A controlled sync copies information into a separate model. An agent can propose a change there. An approved, audited step is necessary to update the original.](../assets/sync-review.png)
 
 ## Provider Matrix
 
@@ -191,23 +157,7 @@ BusinessOS resolves the current organization and workspace, loads module configu
 
 Optimal Engine applies workspace policy, authorization, provenance, and retrieval rules before returning records or a Context Package.
 
-```mermaid
-sequenceDiagram
-  participant U as User
-  participant M as BusinessOS module
-  participant B as BusinessOS API
-  participant E as Optimal Engine API
-  participant P as Workspace policy
-  participant S as Logical stores
-  U->>M: Open module in workspace
-  M->>B: Load product records and module manifest
-  B->>E: Request scoped knowledge or context
-  E->>P: Resolve enabled capabilities
-  E->>S: Query canonical state and projections
-  S-->>E: Authorized candidates with provenance
-  E-->>B: Context package or typed records
-  B-->>M: Render workspace-specific interface
-```
+![BusinessOS loads its own records and requests context from the Engine. The Engine checks workspace policy and returns authorized results with sources. The module renders the result.](../assets/module-request.png)
 
 This keeps module behavior stable while physical providers change.
 

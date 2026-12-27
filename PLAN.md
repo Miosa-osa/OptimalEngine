@@ -2,21 +2,22 @@
 
 This roadmap explains what is being built and where each piece belongs.
 
-Optimal Engine is a self-hosted runtime for a company, team, or operator's
-second brain. It lets people and agents organize work into Nodes, preserve raw
-sources, classify Signals, promote source-backed truth, assemble context,
-operate tools, learn workflows, and project the same state into markdown, APIs,
-apps, reports, and packages.
+Optimal Engine is the data and knowledge engine behind MIOSA.
+It gives people, applications and agents a shared source of truth across organizations.
+Teams can use a managed Engine or host it themselves.
+The Engine stores application records, organizes work into nodes, preserves evidence, classifies signals and assembles context.
+The same records support workflows, APIs, apps, reports and exports.
 
 ## Product Direction
 
 ```text
 Human defines the world:
-  Organization / tenant
-    -> workspaces
-      -> nodes
-      -> relationships
-      -> policies
+  Tenant
+    -> organizations
+      -> workspaces
+        -> nodes
+        -> relationships
+        -> policies
 
 Data enters the world:
   source package
