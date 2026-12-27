@@ -2,14 +2,18 @@
 
 [Engine overview](../README.md) · [Source contract](../engine-contract.json) · [HTTP API](reference/api.md) · [CLI and MCP](guides/cli.md) · [Benchmark results](../benchmarks/RESULTS.md)
 
-Optimal Engine gives people, applications and AI agents a common source of truth for data across organizations.
-Use MIOSA to run the service or host it on your own infrastructure.
+Optimal Engine is the governed data layer behind MIOSA.
+Connect an existing application, add a mobile interface or give an agent read-only access to the same records.
+Your server handles sign-in and business rules.
+The Engine checks each authenticated request against the caller’s permissions.
+Run it on MIOSA or your own infrastructure.
 
 ## Start here
 
 | I want to… | Follow this path | How to check the result |
 | --- | --- | --- |
 | Run the Engine on my machine | [Local check](../GETTING_STARTED.md) | Reopen a citation and compare it with the original note. |
+| Connect multiple interfaces | [One delivery, three interfaces](guides/multiple-organizations.md#one-delivery-three-interfaces) | Update a record from a driver’s app and check what the dashboard and assistant can do. |
 | Support several businesses | [Two organizations in one Engine](guides/multiple-organizations.md) | Store the same record ID twice and verify what each key can read. |
 | Use the Engine as an app database | [App data API](guides/app-data-api.md) | Define a collection, write a record and follow the change feed. |
 | Keep a workspace | [Source or Docker quickstart](guides/quickstart.md) | Create a scoped workspace and retrieve its first source. |

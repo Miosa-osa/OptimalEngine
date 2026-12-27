@@ -1,6 +1,9 @@
 # App Data API
 
-The app data API lets an app use Optimal Engine as its database.
+Use Optimal Engine as the governed data layer for a new product or an existing application.
+Web, mobile and desktop clients can use the same application server, and agents can call tools that use the same API.
+[Follow one delivery across three interfaces](multiple-organizations.md#one-delivery-three-interfaces) to see how their access differs.
+
 An app defines collections in a workspace, then creates, updates, deletes, upserts and queries records, runs multi-write transactions, attaches files, follows a durable change feed, and ships versioned schema migrations with its code.
 App collections live beside the workspace's knowledge.
 Knowledge APIs (memory, search, graph, RAG, wiki) are unchanged.
@@ -101,7 +104,15 @@ Field names, operators, and sort keys are checked against the schema before they
 
 ## Security
 
-The API follows the Engine's security model.
+For a shared deployment, enable `OPTIMAL_AUTH_REQUIRED=true` and verify an unauthenticated request to a protected route returns `401`.
+Authenticate the end user in your application and resolve their tenant, workspace and owner on the server.
+Keep the key that can issue data keys on the server.
+Give each client or agent only the operations and collections it needs.
+
+An `update` grant allows the caller to edit a permitted record.
+If a driver should only change the delivery status, expose a server action that validates the transition and constructs that specific patch.
+Keep the write credential behind that action.
+Hiding fields in the interface does not enforce that rule.
 
 - The caller authenticates with an API key (`Authorization: Bearer oe_...`); the tenant is the key's tenant.
 - Every request names its workspace with `workspace` in the query string or JSON body.

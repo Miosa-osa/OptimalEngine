@@ -6,16 +6,33 @@
 [![MIOSA CI](https://img.shields.io/badge/CI-MIOSA-2b3e59.svg)](.miosa/automations.yml)
 [![Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-087e68.svg)](LICENSE)
 
-**One source of truth for data across your organizations.**
+**One governed data layer for every application.**
 
-Optimal Engine is the data and knowledge engine behind [MIOSA](https://miosa.ai).
-It gives people, applications and AI agents a shared brain across organizations, workspaces and projects.
+Optimal Engine is the data and knowledge layer behind [MIOSA](https://miosa.ai).
+Connect it to the software you already use or build a new interface on top of it.
+It gives people, apps and AI agents a shared brain across organizations, workspaces and projects.
+Your web, mobile and desktop interfaces can use one source of truth for data and decisions, with different permissions for each caller.
 
-Take a delivery that needs sign-off.
-The app stores the shipment, the operations team maintains the approval policy and an agent can cite the exact instruction that applied when the shipment left.
-Each reads the records its permissions allow, and the evidence stays available when the policy changes.
+[Run it](#quick-start) · [Connect an app](docs/guides/multiple-organizations.md#one-delivery-three-interfaces) · [MIOSA and self-hosting](#where-it-runs) · [Architecture](#architecture) · [Developer guides](#choose-an-interface) · [Benchmarks](#benchmarks)
 
-[Run it](#quick-start) · [MIOSA and self-hosting](#where-it-runs) · [Architecture](#architecture) · [Developer guides](#choose-an-interface) · [Benchmarks](#benchmarks)
+## One delivery, three interfaces
+
+A driver marks delivery `D42` as delivered on a phone.
+Dispatch sees the new status on its dashboard, and an AI assistant can answer “Has D42 arrived?”
+All three read the same record.
+Only the driver’s key can update it.
+
+![The dashboard, driver app and assistant use separate permissions through an application server. Optimal Engine checks each request against the same delivery record.](docs/assets/application-layer.png)
+
+**Your application** handles sign-in, presentation and business rules.
+Its server chooses a key for each caller and decides which fields a user can change.
+
+**Optimal Engine** checks the caller’s tenant, workspace, collection and allowed operations on authenticated app data requests.
+Bind a key to an owner and set the collection’s owner field to restrict a driver to their own deliveries.
+The Engine records the identity behind each write and rejects stale edits when you supply a record version.
+
+[Run the example](docs/guides/multiple-organizations.md#check-the-boundary-yourself) to verify that both readers see the change and that the Engine rejects an unauthorized write and a stale edit.
+[See the app data API](docs/guides/app-data-api.md) for schemas, keys and change feeds.
 
 ## What can you build with it?
 
@@ -123,7 +140,7 @@ A dispatcher asking about deliveries should get the carrier’s playbook, even w
    A project library binds to a node and checks an explicit project grant.
    A private library also checks its owner.
 
-[Try the two-organization example](docs/guides/multiple-organizations.md) to create the same delivery ID in both workspaces and check that the Freight key can only read the Freight record.
+[Try the two-organization example](docs/guides/multiple-organizations.md) to create the same delivery ID in both workspaces and verify that a Freight key cannot open the Supply record.
 
 An operator can run the Engine in [organization or single-workspace mode](docs/guides/scope-and-portability.md).
 Size a deployment for its data, traffic and write volume using the [sizing guide](docs/guides/sizing-and-presets.md).

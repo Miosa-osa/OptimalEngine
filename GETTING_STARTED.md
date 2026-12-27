@@ -5,6 +5,7 @@ Choose a path by what you want to keep.
 | Goal | Start here |
 | --- | --- |
 | Check one answer against its source and stop the server | [Run the local check](#run-the-local-check) |
+| Use one record in a mobile app, dashboard and assistant | [Run the permission checks](docs/guides/multiple-organizations.md#check-the-boundary-yourself) |
 | Keep a workspace and try the commands yourself | [Authenticated quickstart](docs/guides/quickstart.md) |
 | Try a project, a proposed edit and a review | [Playbook walkthrough](docs/guides/library-walkthrough.md) |
 | Work on the Engine or its filesystem views | [Developer setup](docs/guides/getting-started.md) |
