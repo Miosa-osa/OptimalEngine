@@ -98,8 +98,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
+      "version": 2,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -109,7 +109,7 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 5,
+      "version": 6,
       "effective": "2026-12-26",
       "owns": []
     },
@@ -142,8 +142,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
+      "version": 2,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -153,7 +153,7 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 4,
+      "version": 5,
       "effective": "2026-12-26",
       "owns": [],
       "check_references": true
@@ -176,8 +176,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 3,
-      "effective": "2026-11-01",
+      "version": 4,
+      "effective": "2026-12-26",
       "owns": [
         "layer-ownership",
         "knowledge-flow"
@@ -201,7 +201,7 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 3,
+      "version": 4,
       "effective": "2026-12-26",
       "owns": [],
       "check_references": true
@@ -213,8 +213,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
+      "version": 2,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -237,7 +237,7 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
+      "version": 3,
       "effective": "2026-12-26",
       "owns": [],
       "check_references": true
@@ -282,7 +282,7 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 3,
+      "version": 4,
       "effective": "2026-12-26",
       "owns": [],
       "check_references": true
@@ -365,8 +365,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
+      "version": 2,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -500,7 +500,7 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
+      "version": 3,
       "effective": "2026-12-26",
       "owns": []
     },
@@ -622,7 +622,7 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
+      "version": 3,
       "effective": "2026-12-26",
       "owns": [],
       "check_references": true
@@ -716,7 +716,7 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
+      "version": 3,
       "effective": "2026-12-26",
       "owns": [],
       "check_references": true
@@ -817,8 +817,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 1,
-      "effective": "2026-09-08",
+      "version": 2,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -962,8 +962,8 @@
       "status": "active",
       "owner": "platform",
       "scope": "optimal-engine",
-      "version": 2,
-      "effective": "2026-09-08",
+      "version": 3,
+      "effective": "2026-12-26",
       "owns": []
     },
     {
@@ -1046,6 +1046,40 @@
     {
       "id": "benchmarks-results",
       "path": "benchmarks/RESULTS.md",
+      "kind": "reference",
+      "status": "active",
+      "owner": "platform",
+      "scope": "optimal-engine",
+      "version": 1,
+      "effective": "2026-12-26",
+      "owns": []
+    },
+    {
+      "id": "docs-guides-multiple-organizations",
+      "path": "docs/guides/multiple-organizations.md",
+      "kind": "reference",
+      "status": "active",
+      "owner": "platform",
+      "scope": "optimal-engine",
+      "version": 1,
+      "effective": "2026-12-26",
+      "owns": [],
+      "check_references": true
+    },
+    {
+      "id": "sdks-python-readme",
+      "path": "sdks/python/README.md",
+      "kind": "reference",
+      "status": "active",
+      "owner": "platform",
+      "scope": "optimal-engine",
+      "version": 1,
+      "effective": "2026-12-26",
+      "owns": []
+    },
+    {
+      "id": "sdks-typescript-readme",
+      "path": "sdks/typescript/README.md",
       "kind": "reference",
       "status": "active",
       "owner": "platform",

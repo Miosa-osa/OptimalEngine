@@ -1,58 +1,21 @@
 # Roadmap
 
-Optimal Engine is the backend runtime for a second brain, company memory, and
-agent-operated workspace.
-
-It does not need to be the main frontend. Frontends such as Business OS,
-dashboards, mobile apps, internal tools, or agent CLIs should connect to it
-through CLI, API, MCP/tools, A2A agent delegation, SDKs, markdown projections,
-and wiki/export output.
+Optimal Engine is the data and knowledge engine behind MIOSA.
+People, applications and agents use it to store records, preserve evidence and make decisions across organizations.
+Run it on MIOSA or deploy it on your own infrastructure.
 
 ## What This System Is
 
-```text
-Optimal Engine
-  = backend operating engine
-  = workspace topology
-  + source evidence
-  + signal classification
-  + governed memory
-  + retrieval/context packages
-  + agent/tool governance
-  + workflow/skill lifecycle
-  + projection/export layer
-```
+An application can use [collections and transactions](guides/app-data-api.md) for its own data.
+A team can use a project library for instructions, review and change history.
+An agent can follow a citation back to the exact evidence used for a decision.
 
-It is not trying to be one specific app UI. It is the runtime underneath many
-interfaces.
+All three resolve access through the authenticated tenant, workspace and any further grants.
+See [two organizations in one Engine](guides/multiple-organizations.md) for a working example.
 
 ## Who Uses Which Surface
 
-```mermaid
-flowchart LR
-  Human[Human] --> CLI[CLI]
-  Human --> Markdown[Markdown workspace]
-  Human --> BusinessOS[Business OS / external app]
-
-  Agent[Agent] --> MCP[MCP / tools]
-  Agent --> API[API]
-  Agent --> CLI
-  Agent --> A2A[A2A remote agents]
-
-  Connector[Connector / script / cron] --> API
-  Connector --> Intake[Source Intake]
-
-  CLI --> Engine[Optimal Engine backend]
-  Markdown --> Engine
-  BusinessOS --> API
-  MCP --> Engine
-  A2A --> Engine
-  API --> Engine
-  Intake --> Engine
-
-  Engine --> Store[(One Engine: SQLite, files, indexes)]
-  Engine --> Export[Markdown / wiki / HTML / API projections]
-```
+![People, tools, apps and connectors reach the same Engine through different interfaces. It stores the records and renders the permitted views.](assets/interfaces.png)
 
 | Surface | What it is for | What it should not do |
 | --- | --- | --- |
@@ -78,49 +41,7 @@ For package placement and receiver/channel bundles, see
 
 ## System Map
 
-```mermaid
-flowchart TB
-  Gateway[Command and Query Gateway]
-
-  Topology[Workspace / Topology]
-  Intake[Source Intake]
-  Signal[Signal Pipeline]
-  Memory[Memory Core]
-  Retrieval[Retrieval / Context]
-  Pools[Active Memory Pools]
-  Workflow[Workflow / Skill Runtime]
-  Governance[Tool / Model Governance]
-  Export[Wiki / Export]
-  Eval[Evaluation / Recovery]
-
-  Store[(Canonical runtime store\nSQLite; Postgres optional)]
-  Artifacts[(Raw artifact storage)]
-  Indexes[(Rebuildable indexes\nFTS / vectors / chunks / caches)]
-
-  Gateway --> Topology
-  Gateway --> Intake
-  Intake --> Signal
-  Signal --> Memory
-  Memory --> Retrieval
-  Retrieval --> Pools
-  Pools --> Workflow
-  Gateway --> Governance
-  Memory --> Export
-  Retrieval --> Export
-  Gateway --> Eval
-
-  Topology --> Store
-  Memory --> Store
-  Retrieval --> Store
-  Pools --> Store
-  Workflow --> Store
-  Governance --> Store
-  Eval --> Store
-  Intake --> Artifacts
-  Signal --> Indexes
-  Retrieval --> Indexes
-  Export --> Indexes
-```
+![The gateway checks scope and policy. Intake keeps source files, the store keeps records, and retrieval uses indexes to build authorized context. Workflows and exports use this context.](assets/runtime.png)
 
 ## Layer Guide
 
@@ -139,20 +60,7 @@ flowchart TB
 
 ## Data Lifecycle
 
-```mermaid
-flowchart LR
-  Raw[Raw input] --> Source[Source Package]
-  Source --> Signal[Signal]
-  Signal --> Claim[Claim]
-  Claim --> Review[Review / policy]
-  Review --> Fact[Fact]
-  Fact --> Memory[Memory Object]
-  Memory --> Context[Context Package]
-  Context --> Pool[Active Memory Pool]
-  Pool --> Action[Human / agent action]
-  Action --> Observation[Observation]
-  Observation --> Claim
-```
+![A source yields signals and reviewable claims. Accepted facts inform work. New observations go back to review before they can change accepted knowledge.](assets/lifecycle.png)
 
 The rule:
 
@@ -168,21 +76,10 @@ Observations loop back as pending Claims.
 
 ## Workspace Setup Lifecycle
 
-```mermaid
-flowchart TB
-  Dump[Messy user dump] --> Preserve[Preserve as Source Package]
-  Preserve --> Extract[Extract setup Claims]
-  Extract --> Propose[Propose Nodes, relationships, integrations]
-  Propose --> Questions[Ask open questions]
-  Questions --> Review[Human / policy review]
-  Review --> Topology[Create workspace topology]
-  Topology --> Export[Render markdown / wiki projections]
-  Topology --> Ready[Ready for intake, retrieval, agents, and Business OS]
-```
+![Keep the originals, propose a structure and resolve uncertain names. Review the proposed changes before creating nodes or publishing views.](assets/setup.png)
 
-This is the first important user workflow. A user should be able to dump messy
-context, let an agent help structure it, and review before the system commits
-durable topology.
+Bring in the records people already use.
+A person or policy reviews the proposed workspace structure before the Engine applies it.
 
 ## Why The Wiki Exists
 

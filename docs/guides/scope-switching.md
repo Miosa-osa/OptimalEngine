@@ -27,19 +27,7 @@ Keep an existing citation in its original scope and check access again when open
 
 ## Switching Diagram
 
-```mermaid
-flowchart TD
-  key[Authenticated tenant] --> org[Organization]
-  org --> field[Field workspace]
-  org --> returns[Returns workspace]
-  field --> dispatch[Field Dispatch]
-  returns --> other[Returns Dispatch]
-  dispatch --> grant{Project grant?}
-  grant -->|Absent or denied| stop[Stop]
-  grant -->|Allowed| visibility{Which copy?}
-  visibility -->|Private| own[History for this owner]
-  visibility -->|Team| team[Shared history]
-```
+![Field and Returns each have a Dispatch project. Use the selected workspace and check the project grant. A private copy requires its owner. A team copy requires membership.](../assets/project-access.png)
 
 The diagram focuses on selecting a library.
 The [access checks](../../lib/optimal_engine/library/access.ex) also require a valid operation, workspace scope and data classification.

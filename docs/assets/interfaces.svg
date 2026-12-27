@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 572 525" width="572" height="525" role="img" aria-labelledby="title desc">
+  <title id="title">Who connects to the Engine?</title>
+  <desc id="desc">People, tools, apps and connectors reach the same Engine through different interfaces. It stores the records and renders the permitted views.</desc>
+  <rect width="572" height="525" rx="18" fill="#101c30"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" fill="#eff6ff">
+    <text x="25" y="42" font-size="26" font-weight="600">Who connects to the Engine?</text>
+    <rect x="47" y="68" width="509" height="74" rx="11" fill="#1c304c"/>
+    <text x="62" y="97" font-size="21" font-weight="600" fill="#a8cdff">People</text>
+    <text x="62" y="124" font-size="20">CLI, Markdown or a BusinessOS app</text>
+    <rect x="47" y="156" width="509" height="74" rx="11" fill="#1c304c"/>
+    <text x="62" y="185" font-size="21" font-weight="600" fill="#a8cdff">Apps and agents</text>
+    <text x="62" y="212" font-size="20">HTTP, MCP, CLI or agent delegation</text>
+    <rect x="47" y="244" width="509" height="74" rx="11" fill="#1c304c"/>
+    <text x="62" y="273" font-size="21" font-weight="600" fill="#a8cdff">Connectors and scheduled jobs</text>
+    <text x="62" y="300" font-size="20">Source intake or the HTTP API</text>
+    <rect x="16" y="332" width="540" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="361" font-size="21" font-weight="600" fill="#a8cdff">Optimal Engine</text>
+    <text x="31" y="388" font-size="20">Check access and store the records.</text>
+    <path d="M281 411l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="420" width="540" height="74" rx="11" fill="#103333"/>
+    <text x="31" y="449" font-size="21" font-weight="600" fill="#8fe7d8">Views for the caller</text>
+    <text x="31" y="476" font-size="20">API results, Markdown, wiki or HTML</text>
+    <path d="M47 105H30V281H47M30 193H47M30 281V322m-5-5 5 5 5-5" stroke="#88abdb" stroke-width="2" fill="none"/>
+  </g>
+</svg>

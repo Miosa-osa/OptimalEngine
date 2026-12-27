@@ -51,21 +51,9 @@ run agent tasks
 show dashboards
 ```
 
-Optimal Engine connects those into one governed loop:
+Optimal Engine starts by preserving the sources behind that work.
 
-```mermaid
-flowchart LR
-  Existing[Existing work<br/>files, wiki, tools, calls, docs] --> Preserve[Preserve evidence]
-  Preserve --> Signal[Classify Signals]
-  Signal --> Topology[Propose Workspace + Nodes]
-  Topology --> Review[Human/policy review]
-  Review --> Memory[Claims, Facts, Memory Objects]
-  Memory --> Context[Context Packages]
-  Context --> Agent[Human or agent work]
-  Agent --> Observation[Observations]
-  Observation --> Review
-  Memory --> Projection[Markdown / wiki / API / packages]
-```
+![Keep the originals, propose a structure and resolve uncertain names. Review the proposed changes before creating nodes or publishing views.](../assets/setup.png)
 
 The system is self-learning because work feeds back into memory. It does not
 mean the agent invents truth. It means every useful observation can re-enter the

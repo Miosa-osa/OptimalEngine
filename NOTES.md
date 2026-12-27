@@ -260,3 +260,10 @@ A failed short probe must not suppress a longer check or a check against another
 The release environment hook runs before Mix reads the cookie bundled in the public archive.
 It defaults to a standalone node and checks for an operator-supplied cookie when distribution is enabled.
 The Docker quickstart explicitly enables short names for its local RPC step.
+
+## Reading the architecture on mobile
+
+The repository overview, documentation index and Engine structure guide use PNG diagrams with text equivalents.
+GitHub clients without a diagram renderer otherwise show readers the source code.
+Keep the SVG sources beside the PNGs in `docs/assets` and export at twice the source dimensions with `rsvg-convert -z 2`.
+The multiple-organization example uses an organization-scoped Engine and distinct workspace IDs, even when the workspace names match.

@@ -2,11 +2,16 @@
 
 [Engine overview](../README.md) · [Source contract](../engine-contract.json) · [HTTP API](reference/api.md) · [CLI and MCP](guides/cli.md) · [Benchmark results](../benchmarks/RESULTS.md)
 
+Optimal Engine gives people, applications and AI agents a common source of truth for data across organizations.
+Use MIOSA to run the service or host it on your own infrastructure.
+
 ## Start here
 
 | I want to… | Follow this path | How to check the result |
 | --- | --- | --- |
 | Run the Engine on my machine | [Local check](../GETTING_STARTED.md) | Reopen a citation and compare it with the original note. |
+| Support several businesses | [Two organizations in one Engine](guides/multiple-organizations.md) | Store the same record ID twice and verify what each key can read. |
+| Use the Engine as an app database | [App data API](guides/app-data-api.md) | Define a collection, write a record and follow the change feed. |
 | Keep a workspace | [Source or Docker quickstart](guides/quickstart.md) | Create a scoped workspace and retrieve its first source. |
 | See what happens when instructions change | [Playbook walkthrough](guides/library-walkthrough.md) | Approve an edit, move the reference and open both versions. |
 | Check the architecture against working code | [Implementation map](architecture/ARCHITECTURE-COVERAGE-MATRIX.md) · [Library tables](reference/data-model.md#project-library-tables) | Trace a name, a relationship and its evidence through the access checks. |
@@ -21,18 +26,9 @@ An organization groups workspaces within that tenant.
 Each workspace contains nodes for the work it tracks.
 Use the IDs the server returns, even when two teams use the same display name.
 
-```mermaid
-flowchart TD
-  tenant["Tenant · access boundary"] --> org["Organization · business owner"]
-  org --> field["Workspace · Field operations"]
-  org --> sales["Workspace · Sales"]
-  field --> node["Operation node · Dispatch"]
-  node --> project["Project binding · dispatch"]
-  project --> personal["Private library · one principal"]
-  project --> team["Team library · granted members"]
-```
+![Northline Freight and Northline Supply each have an Operations workspace. Freight runs Dispatch and Supply runs Purchasing.](assets/organization-map.png)
 
-The dispatch project above binds to an existing operation node.
+Northline Freight binds its Dispatch project to an existing operation node.
 A binding keeps the node's type.
 A project grant allows access within that scope.
 A private library also checks the owner.
@@ -57,19 +53,12 @@ A searchable source, an accepted claim and a current document answer different q
 
 ## What runs where?
 
-```mermaid
-flowchart TD
-  inputs["Files, messages and tool results"] --> intake["Source intake and signal classification"]
-  intake --> evidence["Stored evidence"]
-  evidence --> review["Claim review"]
-  review --> facts["Accepted facts and history"]
-  evidence --> index["Text, vector and graph retrieval"]
-  facts --> index
-  index --> context["Scoped context package"]
-  context --> consumers["People, apps and agents"]
-  consumers --> observations["Observations and proposed corrections"]
-  observations --> intake
-```
+A file, message or tool result enters as a source.
+The Engine classifies its signals, indexes the evidence and places new claims in review.
+Text, vector and graph retrieval bring the permitted evidence and accepted facts together for a person, application or agent.
+A proposed correction returns to intake with its own sources.
+
+![A Dispatch note can be found through search before a reviewer accepts the claim it contains.](assets/evidence-flow.png)
 
 Search can return evidence while a claim is pending.
 Open the citation before acting.

@@ -26,17 +26,7 @@ For a running Engine, verify its [version and capabilities](../guides/versioning
 The dispatcher says “Night crew handles sign-off now.”
 The team needs to agree on what the words mean, which relationship is valid and which document proves it.
 
-```mermaid
-flowchart TD
-  grant{Access to this project?} -->|Denied| stop[Stop]
-  grant -->|Allowed| label[Alias · Night crew]
-  label --> team[Team · Scheduling]
-  team --> rule{Can a team own a process?}
-  process[Process · Delivery sign-off] --> rule
-  rule -->|Allowed| fact[Scheduling owns delivery sign-off]
-  text[Adopted playbook · section 1] --> fact
-  fact --> read[Open that section with the reader's grants]
-```
+![Check the project grant, resolve Night crew to Scheduling and validate ownership. The graph points to section 1 of the adopted playbook. A reader still needs permission to open it.](../assets/graph-evidence.png)
 
 | Layer | What the Engine records or checks | Implementation |
 | --- | --- | --- |

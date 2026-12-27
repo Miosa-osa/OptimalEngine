@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 572 525" width="572" height="525" role="img" aria-labelledby="title desc">
+  <title id="title">Review before write-back</title>
+  <desc id="desc">A controlled sync copies information into a separate model. An agent can propose a change there. An approved, audited step is necessary to update the original.</desc>
+  <rect width="572" height="525" rx="18" fill="#101c30"/>
+  <g font-family="Helvetica Neue,Arial,sans-serif" fill="#eff6ff">
+    <text x="25" y="42" font-size="26" font-weight="600">Review before write-back</text>
+    <rect x="16" y="68" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="97" font-size="21" font-weight="600" fill="#a8cdff">System of record</text>
+    <text x="31" y="124" font-size="20">Choose the data to synchronize.</text>
+    <path d="M267 147l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="156" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="185" font-size="21" font-weight="600" fill="#a8cdff">Digital twin</text>
+    <text x="31" y="212" font-size="20">Keep a separate working copy.</text>
+    <path d="M267 235l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="244" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="273" font-size="21" font-weight="600" fill="#a8cdff">Engine and agents</text>
+    <text x="31" y="300" font-size="20">Propose a change against that copy.</text>
+    <path d="M267 323l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="332" width="513" height="74" rx="11" fill="#1c304c"/>
+    <text x="31" y="361" font-size="21" font-weight="600" fill="#a8cdff">Policy and review</text>
+    <text x="31" y="388" font-size="20">Record the decision and audit trail.</text>
+    <path d="M267 411l5 5 5-5" stroke="#88abdb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="16" y="420" width="513" height="74" rx="11" fill="#103333"/>
+    <text x="31" y="449" font-size="21" font-weight="600" fill="#8fe7d8">Explicit update</text>
+    <text x="31" y="476" font-size="20">Apply the approved change at the source.</text>
+    <path d="M529 471H540Q545 471 545 466V110Q545 105 540 105H532m6-5-6 5 6 5" stroke="#79d4c8" stroke-width="2.2" fill="none"/>
+  </g>
+</svg>

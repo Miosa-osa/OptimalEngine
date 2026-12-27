@@ -1,10 +1,11 @@
-# Optimal Engine Mission
+# Optimal Engine mission
 
-Optimal Engine is the memory, retrieval, graph, RAG, claim, fact, and context package layer for OptimalOS and BusinessOS.
+Give people, applications and AI agents one source of truth for data and knowledge across organizations.
+Optimal Engine powers MIOSA and supports independent deployments on a laptop, private servers or a team's own cloud.
 
-Its mission is to turn raw sources into scoped knowledge that agents and applications can safely retrieve, reason over, and remember.
+Applications store records and transactions alongside the sources, decisions and relationships that explain how a business operates.
+A person or agent should be able to find the current instruction, open the evidence behind it and see which version applied to an earlier decision.
 
-It must support local-first developer use, production deployment, strict workspace isolation, and clear setup for teams who clone the repo.
-
-The engine should make memory practical.
-Agents should be able to boot, search, ingest, classify, capture corrections, save decisions, and close the loop without inventing side channels.
+Keep tenants isolated, enforce workspace and project permissions, and preserve private histories.
+Make each change traceable from the original input through review to the next action.
+OptimalOS and BusinessOS use these capabilities to organize work, retrieve context and capture results.

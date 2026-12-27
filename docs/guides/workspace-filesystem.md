@@ -124,30 +124,7 @@ put it under that Node. Do not put it at the workspace root.
 
 ## Projection Diagram
 
-```mermaid
-flowchart TB
-  DB[(Canonical runtime store)]
-  Topology[Workspace / Topology]
-  Memory[Memory Core]
-  Retrieval[Retrieval / Context]
-  Workflow[Workflow / Skill]
-  Export[Wiki / Export Renderer]
-  FS[Markdown filesystem]
-  Edit[Human or agent file edit]
-  Intake[Source Intake or Topology Change]
-  Review[Review / policy]
-
-  Topology --> DB
-  Memory --> DB
-  Retrieval --> DB
-  Workflow --> DB
-  DB --> Export
-  Export --> FS
-  FS --> Edit
-  Edit --> Intake
-  Intake --> Review
-  Review --> DB
-```
+![The Engine renders a file from the current records. A file edit returns as evidence or a proposed change. Only reviewed changes update the authoritative record.](../assets/workspace-projection.png)
 
 ## Organization, Workspace, Node
 

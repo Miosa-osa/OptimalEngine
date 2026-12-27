@@ -152,7 +152,7 @@ defmodule OptimalEngine.MixProject do
   end
 
   defp description do
-    "Self-hosted second brain and operating engine for human and AI workspaces."
+    "Data and knowledge engine for people, applications and AI agents across organizations."
   end
 
   defp package do

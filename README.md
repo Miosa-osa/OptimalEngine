@@ -1,28 +1,66 @@
 # Optimal Engine
 
-**Self-hosted memory for people, applications and AI agents.**
-Bring notes, files, messages and tool results into a workspace.
-Ask a question, open the exact text behind the answer and check whether a later decision changed it.
+[![Release v0.6.0](https://img.shields.io/badge/release-v0.6.0-2563eb.svg)](https://github.com/Miosa-osa/OptimalEngine/releases/tag/v0.6.0)
+[![API v1](https://img.shields.io/badge/API-v1-315da8.svg)](docs/reference/api.md)
+[![Elixir 1.17+](https://img.shields.io/badge/Elixir-1.17%2B-6946a0.svg)](GETTING_STARTED.md#build-tools)
+[![MIOSA CI](https://img.shields.io/badge/CI-MIOSA-2b3e59.svg)](.miosa/automations.yml)
+[![Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-087e68.svg)](LICENSE)
 
-[Quick start](#quick-start) · [Project libraries](#project-libraries) · [Architecture](#architecture) · [Benchmarks](#benchmarks) · [Documentation](docs/README.md)
+**One source of truth for data across your organizations.**
 
-## What does the agent know?
+Optimal Engine is the data and knowledge engine behind [MIOSA](https://miosa.ai).
+It gives people, applications and AI agents a shared brain across organizations, workspaces and projects.
 
-> “Renewal call with the supplier moved to the 14th.
-> The contract review is still open.”
+Take a delivery that needs sign-off.
+The app stores the shipment, the operations team maintains the approval policy and an agent can cite the exact instruction that applied when the shipment left.
+Each reads the records its permissions allow, and the evidence stays available when the policy changes.
 
-A week later someone asks, “Did we approve the contract?”
-Search can surface the note and cite it.
-The note establishes that review was open at the time.
-Approval would need its own evidence.
+[Run it](#quick-start) · [MIOSA and self-hosting](#where-it-runs) · [Architecture](#architecture) · [Developer guides](#choose-an-interface) · [Benchmarks](#benchmarks)
 
-That distinction matters when different teams, tools and agents work from the same records.
-Optimal Engine keeps the source, tracks decisions separately and lets a reader check what changed.
+## What can you build with it?
+
+- **An application database.** Define [typed collections](docs/guides/app-data-api.md), query records, attach files, apply schema migrations and commit related changes in a transaction.
+  Apps can follow a change feed to keep other systems in sync.
+- **A knowledge base for multiple businesses.** Organize [documents and conversations](docs/guides/integrations-and-imports.md) by owner and project.
+  Connect people, processes and decisions in a graph that points back to the evidence.
+- **A shared record of decisions.** Preserve the original source, review claims and track when an accepted fact changes.
+  A citation can still open the exact revision that informed an earlier decision.
+- **Context for AI agents.** Combine [text, vector and graph retrieval](docs/reference/search-architecture.md) to assemble relevant sources under the caller’s permissions.
+  Agents can retrieve context over HTTP or MCP and record the result of their work.
+- **Workflows with a history.** Track [commitments, owners and follow-ups](docs/guides/operating-layer.md).
+  An authorized tool can act on a decision and return its receipt as evidence.
+
+## Where it runs
+
+The Engine owns the records, knowledge and access rules.
+The deployment determines who runs the infrastructure.
+
+**MIOSA Cloud.** MIOSA offers Optimal Engine as a [managed database](docs/guides/miosa-managed-engine.md).
+The platform provides the durable volume, credentials and backups.
+Your applications and agents connect over the Engine API.
+The current managed template starts a workspace-scoped Engine.
+
+**MIOSA Desktop.** A local Engine runs on your computer.
+Check the installed version before using a new capability, since Desktop updates have a separate release schedule.
+
+**Self-hosted.** Run the open-source Engine on your laptop, your own servers or your cloud.
+You control storage, network access, keys, backups and upgrades.
+The [installation guide](docs/guides/installation-and-deployment.md) covers source, container and server deployments.
+
+## What’s new in v0.6.0
+
+[Version 0.6.0](https://github.com/Miosa-osa/OptimalEngine/releases/tag/v0.6.0) adds project libraries with private and shared histories.
+Change Agent can propose an edit with a reason, a diff and citations.
+Reviewers choose when the approved version becomes the reference.
+[Follow an example](#project-libraries) or [compare the changes](https://github.com/Miosa-osa/OptimalEngine/compare/v0.5.0...v0.6.0).
+
+Upgrading from 0.5.0 runs migrations 95 through 99.
+[Back up the store and read the upgrade notes](docs/guides/versioning-and-releases.md#upgrade-notes) before first boot.
 
 ## Quick start
 
 **Want a prebuilt server?**
-Get the [latest release](https://github.com/Miosa-osa/OptimalEngine/releases/latest) and [verify its signature](docs/guides/versioning-and-releases.md#verify-a-download) before extracting it.
+Download [a server for Apple silicon or Linux x86-64](https://github.com/Miosa-osa/OptimalEngine/releases/tag/v0.6.0) and [verify its signature](docs/guides/versioning-and-releases.md#verify-a-download) before extracting it.
 [Start the downloaded server](docs/guides/versioning-and-releases.md#start-a-downloaded-server) with a temporary store on your machine.
 
 **Working from source?**
@@ -65,17 +103,67 @@ This checkout targets application `0.6.0`, API `v1`, contract schema `1` and mig
 Desktop, managed and self-hosted builds can differ.
 Look for `governed_library_v1` in the running server's capabilities before using project libraries.
 
+## Architecture
+
+### Multiple organizations in one Engine
+
+Suppose Northline Group runs a freight carrier and a supply company.
+Both call a workspace “Operations.”
+A dispatcher asking about deliveries should get the carrier’s playbook, even when the supply company has a document with the same title.
+
+![Northline Group contains two organizations. Each has an Operations workspace with a separate project, Dispatch or Purchasing.](docs/assets/organization-map.png)
+
+1. **Tenant.** The authenticated key identifies the outer data boundary.
+   Use distinct tenants for businesses that require independent isolation.
+2. **Organization.** A tenant can represent [multiple companies, divisions or ventures](lib/optimal_engine/organization.ex).
+   Each organization groups its own workspaces.
+3. **Workspace.** Applications, people and agents work with the records and sources their keys permit.
+   Use the returned IDs when display names repeat.
+4. **Node and project.** A node represents something the workspace tracks, such as a team, process or product.
+   A project library binds to a node and checks an explicit project grant.
+   A private library also checks its owner.
+
+[Try the two-organization example](docs/guides/multiple-organizations.md) to create the same delivery ID in both workspaces and check that the Freight key can only read the Freight record.
+
+An operator can run the Engine in [organization or single-workspace mode](docs/guides/scope-and-portability.md).
+Size a deployment for its data, traffic and write volume using the [sizing guide](docs/guides/sizing-and-presets.md).
+
+### What counts as true?
+
+A dispatcher writes, “Scheduling signs off deliveries.”
+Search can find the note immediately.
+An agent can quote who said it and when.
+The operating policy stays in effect until an authorized reviewer adopts a change.
+
+![The original note is searchable. A separate review determines whether to accept the claim. The caller sees only permitted context.](docs/assets/evidence-flow.png)
+
+- **Sources and signals** preserve the original input and [classify what it contains](docs/concepts/signal-theory.md).
+- **Claims and facts** record what a person or policy [accepted as true](docs/guides/reconstructive-memory-and-optimality.md), the evidence and when it applied.
+- **Taxonomy** gives the team a [common vocabulary](docs/guides/naming-and-aliases.md), including aliases such as “night crew” and “night shift.”
+- **Ontology** defines which kinds of things a relationship can connect.
+  For example, a team can own a process.
+- **The knowledge graph** records a specific relationship, such as Scheduling owning sign-off, and [links it to the cited section](docs/guides/library-walkthrough.md#record-who-owns-sign-off).
+- **Guardrails** determine [which records a caller can use](docs/guides/interfaces-and-publishing.md#api-grants-and-identity), who can review a claim and who can adopt a new reference.
+
+### How the data is stored
+
+The default SQLite store holds application records, sources, full-text indexes, vectors and the graph edges used for retrieval.
+The filesystem holds assets and workspace views.
+The Engine can rebuild caches and the graph mirror.
+[PostgreSQL](docs/guides/postgres-provider.md) is an alternative storage provider for deployments that need more concurrent writers.
+
+[Data flow and storage](docs/architecture/STORAGE-AND-PROJECTION-MAP.md) · [Architecture and tests](docs/architecture/ARCHITECTURE-COVERAGE-MATRIX.md) · [Data model](docs/reference/data-model.md)
+
 ## Project libraries
 
-A dispatcher records a correction to the night shift playbook.
-The old playbook says Dispatch signs off deliveries.
-Scheduling now owns that step.
-When should the next shift see the change?
+The night shift still sees Dispatch listed as the approver.
+Scheduling is taking over.
+Here is how the team changes the playbook without rewriting the record of earlier deliveries.
 
 | Step | What happens | Current reference |
 | --- | --- | --- |
 | Capture | Save the playbook and the dispatcher's note separately. | Dispatch |
-| Propose | Supply the edit and cite the note. Change Agent records the reason, evidence and diff. | Dispatch |
+| Propose | Change Agent records the edit, reason and evidence. | Dispatch |
 | Review | A human approves the exact proposal. | Dispatch |
 | Adopt | A reviewer selects the approved revision as the reference. | Scheduling |
 
@@ -85,57 +173,21 @@ To share across Engines, a publisher selects the approved content and the recipi
 
 [Walk through a change](docs/guides/library-walkthrough.md) · [Set up a project](docs/guides/governed-library.md) · [Move an approved copy](docs/guides/governed-library.md#transfer-an-approved-copy)
 
-## Architecture
-
-**Scope comes first.**
-The key identifies the tenant.
-An organization groups workspaces.
-A project library binds to an existing node in a workspace and requires an explicit project grant.
-Private and team libraries have separate histories.
-[See the hierarchy](docs/README.md#where-does-a-record-belong) and [choose stable names](docs/guides/naming-and-aliases.md).
-
-**Two paths from the same note.**
-A search can find the original immediately.
-An agent assembling reviewed context can use the facts the team has accepted.
-
-```mermaid
-flowchart LR
-  note["Supplier note"] --> search["Search the workspace"]
-  search --> cite["Open the citation"]
-  note --> claim["Propose a claim"]
-  claim --> review{"Accepted?"}
-  review -->|Yes| fact["Fact with history"]
-  fact --> context["Agent context"]
-  review -->|Pending or declined| evidence["Keep the evidence"]
-```
-
-| Question | How the Engine handles it |
-| --- | --- |
-| What did someone say? | A [source and its signal](docs/concepts/signal-theory.md) preserve the input and describe how to process it. |
-| What have we accepted? | A [claim](docs/guides/reconstructive-memory-and-optimality.md) can become a fact through review. Corrections leave a history. |
-| What does “night crew” mean? | The [taxonomy](docs/guides/governed-library.md#name-the-facts-and-check-them) records preferred terms and aliases. The ontology defines which kinds of things can be linked. |
-| Who owns the handoff? | A [graph assertion](lib/optimal_engine/library/graph.ex) connects two specific term versions to a section of evidence. |
-| What can this agent use? | [Permissions](docs/guides/interfaces-and-publishing.md#api-grants-and-identity) limit access. A context package assembles relevant material for the task. |
-
-The default local store is SQLite.
-It holds the records, full-text index, vectors and graph edges used in retrieval.
-Files hold assets and workspace views.
-The graph mirror and caches can be rebuilt.
-
-[Implementation map and tests](docs/architecture/ARCHITECTURE-COVERAGE-MATRIX.md) · [Data flow and storage](docs/architecture/STORAGE-AND-PROJECTION-MAP.md) · [Retrieval pipeline](docs/reference/search-architecture.md) · [Scope and portability](docs/guides/scope-and-portability.md)
-
 ## Choose an interface
 
 | For | Start with |
 | --- | --- |
 | A person or script calling a running Engine | [HTTP client and MCP server](docs/guides/cli.md) · [API reference](docs/reference/api.md) |
 | A coding agent in a checkout | [Agent instructions](AGENTS.md) · [Local wrapper](docs/guides/agent-cli-sop.md) |
-| A product embedding the Engine | [App data API](docs/guides/app-data-api.md) · [Connectors](docs/guides/connectors.md) |
+| An application developer | [TypeScript SDK](sdks/typescript/README.md) · [Python SDK](sdks/python/README.md) · [Example app](sdks/typescript/examples/todo-app.ts) |
+| A system integrator | [Connectors](docs/guides/connectors.md) · [Replication](docs/guides/replication.md) · [Exports](docs/guides/packages-and-exports.md) |
 | A team operating a service | [Installation, backups and upgrades](docs/guides/installation-and-deployment.md) · [MIOSA-managed Engine](docs/guides/miosa-managed-engine.md) |
 
 For a shared service, require authentication, give each caller explicit scopes and restrict workspace access.
 Local operators with direct store access have broader privileges.
 Keep keys and runtime data out of Git.
+
+[All documentation](docs/README.md) · [Agent and tool boundaries](docs/guides/tool-surfaces-and-loops.md) · [Backup and recovery](docs/guides/installation-and-deployment.md)
 
 ## Benchmarks
 
@@ -145,6 +197,11 @@ Four of the 1,540 questions had no labeled source.
 That run measures retrieval.
 Answer accuracy for this configuration remains unmeasured.
 [Check the counts and latency](benchmarks/RESULTS.md) or [run the benchmarks](benchmarks/README.md) on your own hardware.
+
+The [project isolation test](benchmarks/scripts/library_isolation_load.py) checks a different question.
+Can 25 owners search one shared project and open the right private document every time?
+In the [0.6.0 release run](https://github.com/Miosa-osa/OptimalEngine/releases/tag/v0.6.0), all 10,000 search and open pairs returned the expected citation, with zero results belonging to another owner.
+The test used 100 synthetic documents per owner on SQLite.
 
 ## Development
 
@@ -158,7 +215,7 @@ MIX_ENV=test mix compile --warnings-as-errors
 mix test
 ```
 
-[Contributing](CONTRIBUTING.md) · [Docs site](apps/docs/README.md) · [Roadmap](docs/ROADMAP.md) · [Release history](CHANGELOG.md) · [Forge](https://forge.miosa.ai/osa/optimal-engine) · [GitHub](https://github.com/Miosa-osa/OptimalEngine)
+[Contributing](CONTRIBUTING.md) · [Docs site](apps/docs/README.md) · [Roadmap](docs/ROADMAP.md) · [Releases](https://github.com/Miosa-osa/OptimalEngine/releases) · [Tags](https://github.com/Miosa-osa/OptimalEngine/tags) · [Changelog](CHANGELOG.md) · [Forge](https://forge.miosa.ai/osa/optimal-engine) · [GitHub](https://github.com/Miosa-osa/OptimalEngine)
 
 ## License
 
